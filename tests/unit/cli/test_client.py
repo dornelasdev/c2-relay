@@ -15,6 +15,7 @@ from c2_relay.models import (
     AuditEventType,
     EnrollmentGrant,
     EnrollmentGrantId,
+    EnrollmentGrantStatus,
     HostnameAction,
     HostnameOutput,
     OperatorId,
@@ -278,6 +279,7 @@ def test_operator_client_list_defaults_omit_unset_filters(method: str) -> None:
     "method, args",
     [
         ("list_agents", ()),
+        ("list_grants", ()),
         ("get_agent", (AGENT_ID,)),
         ("list_tasks", ()),
         ("get_task", (TASK_ID,)),
@@ -414,3 +416,68 @@ def test_operator_task_polling_can_shorten_but_not_disable_request_timeout() -> 
     ) as http:
         client = OperatorClient("http://relay.test", CREDENTIAL, timeout=10, client=http)
         assert client.get_task(TASK_ID, timeout=0.5) == task
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_operator_client_lists_grants_with_typed_status_and_issuer_filters(filtered: bool) -> None:
+    payload = {
+        "items": [{**GRANT.model_dump(mode="json"), "status": "pending"}],
+        "total": 3,
+        "limit": 2 if filtered else 50,
+        "offset": 1 if filtered else 0,
+        "evaluated_at": NOW.isoformat(),
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "GET"
+        assert request.url.path == "/api/v1/enrollment-grants"
+        assert request.headers["Authorization"] == f"Bearer {CREDENTIAL.get_secret_value()}"
+        expected = (
+            {
+                "status": "pending",
+                "issued_by_operator_id": str(OPERATOR_ID),
+                "limit": "2",
+                "offset": "1",
+            }
+            if filtered
+            else {"limit": "50", "offset": "0"}
+        )
+        assert dict(request.url.params) == expected
+        assert "x-enrollment-token" not in request.headers
+        return httpx2.Response(200, json=payload)
+
+    with httpx2.Client(
+        base_url="http://relay.test", transport=httpx2.MockTransport(handler)
+    ) as http:
+        client = OperatorClient("http://relay.test", CREDENTIAL, timeout=1, client=http)
+        response = (
+            client.list_grants(
+                status=EnrollmentGrantStatus.PENDING,
+                issued_by_operator_id=OPERATOR_ID,
+                limit=2,
+                offset=1,
+            )
+            if filtered
+            else client.list_grants()
+        )
+        assert response.items[0].status is EnrollmentGrantStatus.PENDING
+        assert response.items[0].id == GRANT_ID
+        assert response.total == 3
+        assert response.evaluated_at == NOW
+
+
+def test_operator_client_rejects_unexpected_token_fields_in_grant_inventory() -> None:
+    payload = {
+        "items": [{**GRANT.model_dump(mode="json"), "status": "pending", "token": TOKEN}],
+        "total": 1,
+        "limit": 50,
+        "offset": 0,
+        "evaluated_at": NOW.isoformat(),
+    }
+    with httpx2.Client(
+        base_url="http://relay.test",
+        transport=httpx2.MockTransport(lambda request: httpx2.Response(200, json=payload)),
+    ) as http:
+        client = OperatorClient("http://relay.test", CREDENTIAL, timeout=1, client=http)
+        with pytest.raises(ValidationError):
+            client.list_grants()

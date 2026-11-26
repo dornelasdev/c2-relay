@@ -1,5 +1,7 @@
 """Non-secret records for single-use agent enrollment grants."""
 
+from datetime import datetime
+from enum import StrEnum
 from typing import NewType
 from uuid import UUID
 
@@ -11,6 +13,13 @@ from c2_relay.models.operators import OperatorId
 EnrollmentGrantId = NewType("EnrollmentGrantId", UUID)
 
 
+class EnrollmentGrantStatus(StrEnum):
+    PENDING = "pending"
+    REDEEMED = "redeemed"
+    REVOKED = "revoked"
+    EXPIRED = "expired"
+
+
 class EnrollmentGrant(DomainModel):
     id: EnrollmentGrantId
     issued_by_operator_id: OperatorId
@@ -20,6 +29,15 @@ class EnrollmentGrant(DomainModel):
     redeemed_by_agent_id: AgentId | None = None
     revoked_at: UtcDateTime | None = None
     revoked_by_operator_id: OperatorId | None = None
+
+    def status_at(self, now: datetime) -> EnrollmentGrantStatus:
+        if self.redeemed_at is not None:
+            return EnrollmentGrantStatus.REDEEMED
+        if self.revoked_at is not None:
+            return EnrollmentGrantStatus.REVOKED
+        if self.expires_at <= now:
+            return EnrollmentGrantStatus.EXPIRED
+        return EnrollmentGrantStatus.PENDING
 
     @model_validator(mode="after")
     def lifecycle_is_consistent(self) -> "EnrollmentGrant":

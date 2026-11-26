@@ -148,6 +148,114 @@ def issue_grant(client: TestClient, expires_in_seconds: int = 900) -> dict[str, 
     return cast(dict[str, Any], response.json())
 
 
+def test_grant_inventory_requires_operator_authentication(client: TestClient) -> None:
+    _, credential = enroll(client)
+    for headers in ({}, agent_headers(credential), bootstrap_headers()):
+        response = client.get("/api/v1/enrollment-grants", headers=headers)
+        assert response.status_code == 401
+    empty = client.get("/api/v1/enrollment-grants", headers=operator_headers())
+    assert empty.status_code == 200
+    assert empty.json() == {
+        "items": [],
+        "total": 0,
+        "limit": 50,
+        "offset": 0,
+        "evaluated_at": NOW.isoformat().replace("+00:00", "Z"),
+    }
+
+
+def test_grant_inventory_tracks_lifecycle_without_exposing_secrets_or_writing_audit(
+    client: TestClient,
+    clock: MutableClock,
+) -> None:
+    pending = issue_grant(client)
+    expired = issue_grant(client, 60)
+    revoked = issue_grant(client, 60)
+    redeemed = issue_grant(client, 60)
+    assert (
+        client.post(
+            f"/api/v1/enrollment-grants/{revoked['grant']['id']}/revoke", headers=operator_headers()
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/v1/agents/enroll",
+            headers={"X-Enrollment-Token": redeemed["token"]},
+            json=AGENT_METADATA,
+        ).status_code
+        == 201
+    )
+    audit_before = client.get("/api/v1/audit-events", headers=operator_headers()).json()
+    clock.advance(timedelta(seconds=60))
+    response = client.get("/api/v1/enrollment-grants", headers=operator_headers())
+    assert response.status_code == 200
+    payload = response.json()
+    expected = {
+        pending["grant"]["id"]: "pending",
+        expired["grant"]["id"]: "expired",
+        revoked["grant"]["id"]: "revoked",
+        redeemed["grant"]["id"]: "redeemed",
+    }
+    assert {item["id"]: item["status"] for item in payload["items"]} == expected
+    assert [item["id"] for item in payload["items"]] == sorted(expected, reverse=True)
+    assert payload["total"] == 4
+    assert payload["evaluated_at"] == clock.current.isoformat().replace("+00:00", "Z")
+    assert "token" not in response.text
+    assert "digest" not in response.text
+    for issued in (pending, expired, revoked, redeemed):
+        assert issued["token"] not in response.text
+    for grant_id, status in expected.items():
+        filtered = client.get(
+            "/api/v1/enrollment-grants",
+            headers=operator_headers(),
+            params={"status": status, "issued_by_operator_id": str(OPERATOR_UUID)},
+        )
+        assert filtered.status_code == 200
+        assert filtered.json()["total"] == 1
+        assert filtered.json()["items"][0]["id"] == grant_id
+    page = client.get(
+        "/api/v1/enrollment-grants", headers=operator_headers(), params={"limit": 2, "offset": 1}
+    ).json()
+    assert page["items"] == payload["items"][1:3]
+    assert page["total"] == 4
+    assert page["limit"] == 2 and page["offset"] == 1
+    empty_page = client.get(
+        "/api/v1/enrollment-grants", headers=operator_headers(), params={"offset": 4}
+    ).json()
+    assert empty_page["items"] == [] and empty_page["total"] == 4
+    other = client.get(
+        "/api/v1/enrollment-grants",
+        headers=operator_headers(),
+        params={"issued_by_operator_id": str(UUID(int=99))},
+    ).json()
+    assert other["items"] == [] and other["total"] == 0
+    assert client.get("/api/v1/audit-events", headers=operator_headers()).json() == audit_before
+    assert client.get("/api/v1/agents", headers=operator_headers()).json()["total"] == 1
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"status": "active"},
+        {"issued_by_operator_id": "invalid"},
+        {"limit": "0"},
+        {"limit": "101"},
+        {"offset": "-1"},
+        {"offset": "1000001"},
+    ],
+)
+def test_grant_inventory_rejects_invalid_query_parameters(
+    client: TestClient, params: dict[str, str]
+) -> None:
+    assert (
+        client.get(
+            "/api/v1/enrollment-grants", headers=operator_headers(), params=params
+        ).status_code
+        == 422
+    )
+
+
 def create_task(client: TestClient, agent_id: str, kind: str = "host.hostname") -> dict[str, Any]:
     response = client.post(
         "/api/v1/tasks",

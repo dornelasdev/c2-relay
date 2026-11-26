@@ -176,6 +176,17 @@ and pagination bounds before credential input or network requests. Each list com
 one page with the same defaults and limits as the API; it does not automatically enumerate all
 records. Task and stored-result JSON retain their existing response shapes.
 
+`grants list` uses the operator-authenticated `GET /api/v1/enrollment-grants` endpoint with
+optional status and issuing-operator filters. The repository applies filters, count, and bounded
+pagination in SQL, ordered by descending creation time and UUID. The API uses one server-clock
+value for the expiry filters, derived item statuses, and response `evaluated_at` timestamp.
+`EnrollmentGrant.status_at()` gives recorded redemption/revocation precedence over expiry;
+otherwise an unused grant is expired at or after `expires_at`, or pending before it. This is
+current-record classification, not historical replay or token validation. No status column,
+expiry worker, or migration is needed. Summaries contain only the existing non-secret grant
+record plus status; the token and digest are never serialized. Inventory neither mutates grant
+lifecycle nor emits lifecycle audit events, and cannot recover a lost enrollment token.
+
 `cli/tasks.py` coordinates task creation, inspection, waiting, and cancellation using the existing
 HTTP client and API contracts. Creation accepts only the domain action enum and an optional
 locally validated idempotency key. Neither creation nor cancellation is automatically retried.

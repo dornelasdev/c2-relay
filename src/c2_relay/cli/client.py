@@ -10,6 +10,7 @@ from c2_relay.api.schemas import (
     AuditEventListResponse,
     EnrollmentGrantCreateRequest,
     EnrollmentGrantIssueResponse,
+    EnrollmentGrantListResponse,
     StoredResultResponse,
     TaskCreateRequest,
     TaskListResponse,
@@ -20,6 +21,7 @@ from c2_relay.models import (
     AuditEventType,
     EnrollmentGrant,
     EnrollmentGrantId,
+    EnrollmentGrantStatus,
     OperatorId,
     RegisteredAgent,
     Task,
@@ -86,6 +88,24 @@ class OperatorClient:
         )
         response.raise_for_status()
         return EnrollmentGrant.model_validate_json(response.content)
+
+    def list_grants(
+        self,
+        *,
+        status: EnrollmentGrantStatus | None = None,
+        issued_by_operator_id: OperatorId | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> EnrollmentGrantListResponse:
+        return EnrollmentGrantListResponse.model_validate_json(
+            self._get(
+                "/api/v1/enrollment-grants",
+                status=status,
+                issued_by_operator_id=issued_by_operator_id,
+                limit=limit,
+                offset=offset,
+            )
+        )
 
     def list_agents(
         self, *, status: AgentStatus | None = None, limit: int = 50, offset: int = 0

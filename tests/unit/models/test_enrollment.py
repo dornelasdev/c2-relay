@@ -4,7 +4,13 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from c2_relay.models import AgentId, EnrollmentGrant, EnrollmentGrantId, OperatorId
+from c2_relay.models import (
+    AgentId,
+    EnrollmentGrant,
+    EnrollmentGrantId,
+    EnrollmentGrantStatus,
+    OperatorId,
+)
 
 NOW = datetime(2026, 10, 1, 12, tzinfo=UTC)
 GRANT_ID = EnrollmentGrantId(UUID("50000000-0000-4000-8000-000000000001"))
@@ -84,3 +90,38 @@ def test_grant_accepts_consistent_terminal_records(outcome: dict[str, object]) -
 def test_grant_rejects_invalid_records(changes: dict[str, object], message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         EnrollmentGrant.model_validate(grant_values() | changes)
+
+
+@pytest.mark.parametrize(
+    "changes, evaluated_at, expected",
+    [
+        ({}, NOW, EnrollmentGrantStatus.PENDING),
+        (
+            {},
+            NOW + timedelta(minutes=15) - timedelta(microseconds=1),
+            EnrollmentGrantStatus.PENDING,
+        ),
+        ({}, NOW + timedelta(minutes=15), EnrollmentGrantStatus.EXPIRED),
+        ({}, NOW + timedelta(hours=1), EnrollmentGrantStatus.EXPIRED),
+        (
+            {"redeemed_at": NOW, "redeemed_by_agent_id": AGENT_ID},
+            NOW + timedelta(hours=1),
+            EnrollmentGrantStatus.REDEEMED,
+        ),
+        (
+            {"revoked_at": NOW, "revoked_by_operator_id": OPERATOR_ID},
+            NOW + timedelta(hours=1),
+            EnrollmentGrantStatus.REVOKED,
+        ),
+    ],
+)
+def test_inventory_status_is_derived_without_changing_the_grant(
+    changes: dict[str, object],
+    evaluated_at: datetime,
+    expected: EnrollmentGrantStatus,
+) -> None:
+    grant = EnrollmentGrant.model_validate(grant_values() | changes)
+    previous = grant.model_dump()
+    assert grant.status_at(evaluated_at) is expected
+    assert grant.model_dump() == previous
+    assert "status" not in EnrollmentGrant.model_fields

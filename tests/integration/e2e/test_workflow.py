@@ -306,6 +306,7 @@ def test_openapi_describes_versioned_routes_and_separate_bearer_authentication(
         ("/api/v1/tasks/{task_id}/result", "get"),
         ("/api/v1/tasks/{task_id}/cancel", "post"),
         ("/api/v1/enrollment-grants", "post"),
+        ("/api/v1/enrollment-grants", "get"),
         ("/api/v1/enrollment-grants/{grant_id}/revoke", "post"),
         ("/api/v1/audit-events", "get"),
     )
@@ -370,6 +371,17 @@ def test_operator_cli_issues_and_revokes_grants_through_api(
                 assert issued["token"].startswith(f"c2g.{grant_id}.")
                 assert OPERATOR_CREDENTIAL not in issued_output
 
+                operator_main(
+                    ["grants", "list", "--status", "pending", "--issued-by", str(OPERATOR_UUID)]
+                )
+                inventory_output = capsys.readouterr().out
+                inventory = json.loads(inventory_output)
+                assert inventory["total"] == 1
+                assert inventory["items"][0]["id"] == grant_id
+                assert inventory["items"][0]["status"] == "pending"
+                assert "token" not in inventory_output
+                assert "digest" not in inventory_output
+
                 operator_main(["grants", "revoke", grant_id])
                 revoked = json.loads(capsys.readouterr().out)
                 assert revoked["id"] == grant_id
@@ -377,6 +389,11 @@ def test_operator_cli_issues_and_revokes_grants_through_api(
                 assert revoked["revoked_at"] is not None
                 operator_main(["grants", "revoke", grant_id])
                 assert json.loads(capsys.readouterr().out) == revoked
+                operator_main(["grants", "list", "--status", "revoked"])
+                inventory = json.loads(capsys.readouterr().out)
+                assert inventory["total"] == 1
+                assert inventory["items"][0]["id"] == grant_id
+                assert inventory["evaluated_at"] == NOW.isoformat().replace("+00:00", "Z")
                 local_database.assert_not_called()
 
             audit = api.get(

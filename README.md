@@ -72,6 +72,7 @@ audit events:
 
 ```bash
 uv run c2-relay-operator agents list --status active
+uv run c2-relay-operator grants list --status pending
 uv run c2-relay-operator agents use <agent_id>
 uv run c2-relay-operator tasks create host.hostname --idempotency-key hostname-check-0001
 uv run c2-relay-operator tasks wait --timeout 60
@@ -93,6 +94,8 @@ The ignored `.local/operator-context.json` file stores only references, scoped t
 and operator ID, not credentials. Commands use the operator credential through the existing
 hidden prompt or operator-side configuration and print validated JSON. Lists return one bounded
 page; use `--limit` and `--offset` for pagination. See the local runbook for filters and examples.
+Grant inventory shows lifecycle status and server evaluation time without returning enrollment
+tokens or their digests. It cannot recover a lost token.
 
 ## Upgrading to v0.3.0
 

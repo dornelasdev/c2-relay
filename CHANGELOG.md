@@ -21,6 +21,10 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   task API and allowlisted actions. Creation supports explicit idempotency keys; waiting uses
   bounded polling without cancelling on timeout. Successful task commands remember their ID,
   and local context write failures preserve the returned task JSON with a clear warning.
+- Added operator-authenticated enrollment-grant inventory through `GET /api/v1/enrollment-grants`
+  and `grants list`, with status/issuer filters, bounded pagination, and server evaluation time.
+  Pending, redeemed, revoked, and expired statuses are derived without a schema change; inventory
+  returns no tokens or digests and does not create lifecycle audit events.
 
 ### Fixed
 

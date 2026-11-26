@@ -69,6 +69,49 @@ Replace `<grant_id>` with the UUID in `grant.id`, not the full token. Revocation
 updated grant record without a token. Repeating revocation is safe; revoking a redeemed grant
 returns HTTP `409`, while a missing grant returns HTTP `404`.
 
+### Grant inventory (Unreleased)
+
+On the development branch after v0.3.0, inspect existing grants without displaying their tokens:
+
+```bash
+uv run c2-relay-operator grants list
+uv run c2-relay-operator grants list --status pending
+uv run c2-relay-operator grants list --status revoked --issued-by <operator_id>
+uv run c2-relay-operator grants list --limit 10 --offset 10
+```
+
+These commands use operator authentication and `GET /api/v1/enrollment-grants`, not direct
+database access. By default, active operators can inspect grants from all issuers, consistent
+with the existing operator inventory permissions. `--issued-by` filters the issuing operator,
+not the revoking operator; it maps to the API's `issued_by_operator_id` query parameter. Filters
+are combined, and do not change local agent/task context.
+
+| Status | Meaning |
+| --- | --- |
+| `pending` | Unredeemed, unrevoked, and not yet expired at the evaluation time. |
+| `redeemed` | Already used to enroll an agent. |
+| `revoked` | Explicitly revoked by an operator. |
+| `expired` | Unredeemed and unrevoked, with expiry reached or passed. |
+
+Redemption or revocation takes precedence over expiry: a redeemed grant stays `redeemed` after
+its expiry time passes, and a revoked grant stays `revoked`. An unused grant is expired at the
+exact `expires_at` boundary. Status is derived from the record and server clock, not a stored
+database status column or the CLI clock. The response adds `evaluated_at`, the UTC timestamp
+used for both filtering and status calculation. This is current inventory, not a historical
+status query or proof that the caller possesses a valid token.
+
+Output contains `items`, `total`, `limit`, `offset`, and `evaluated_at`. Each item contains the
+non-secret grant fields plus `status`. Lists default to 50 items, allow limits from 1 through
+100 and offsets from 0 through 1000000, and return one page per invocation. Ordering is newest
+creation first, with descending grant UUID as a tie-breaker. `total` counts all matching records,
+not just the returned page. Empty results are successful; invalid filters or bounds fail locally
+in the CLI or return HTTP 422 from the API.
+
+Listing does not issue, revoke, redeem, or refresh grants, and creates no lifecycle audit events.
+It never returns tokens or digests. If the one-time issuance output was lost, identify and revoke
+the unused grant, then issue a new one; inventory cannot recover its token. Existing issuance and
+revocation response shapes are unchanged. No migration is needed for inventory.
+
 Grant commands call the running API; only `c2-relay-operator create` provisions an operator
 directly through the local database. The CLI does not automatically retry grant issuance,
 because a lost response may still correspond to a committed grant.

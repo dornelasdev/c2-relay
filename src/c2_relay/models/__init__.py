@@ -20,7 +20,7 @@ from c2_relay.models.agents import (
 )
 from c2_relay.models.audit import AuditEvent, AuditEventId, AuditEventType
 from c2_relay.models.common import AgentId, DomainModel, TaskId, UtcDateTime
-from c2_relay.models.enrollment import EnrollmentGrant, EnrollmentGrantId
+from c2_relay.models.enrollment import EnrollmentGrant, EnrollmentGrantId, EnrollmentGrantStatus
 from c2_relay.models.operators import Operator, OperatorId, OperatorStatus
 from c2_relay.models.results import (
     ActionFailure,
@@ -49,6 +49,7 @@ __all__ = [
     "DomainModel",
     "EnrollmentGrant",
     "EnrollmentGrantId",
+    "EnrollmentGrantStatus",
     "ErrorDetail",
     "HostnameAction",
     "HostnameOutput",

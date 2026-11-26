@@ -24,6 +24,7 @@ from c2_relay.models import (
     AuditEventType,
     DomainModel,
     EnrollmentGrantId,
+    EnrollmentGrantStatus,
     OperatorId,
     TaskId,
     TaskStatus,
@@ -78,6 +79,11 @@ def _parser() -> argparse.ArgumentParser:
     issue.add_argument("--expires-in", type=int, default=900, help="lifetime in seconds (60-86400)")
     revoke = grant_commands.add_parser("revoke", help="revoke an unused enrollment grant")
     revoke.add_argument("grant_id", type=UUID, help="enrollment grant UUID")
+    grant_list = grant_commands.add_parser("list", help="inspect enrollment grants without tokens")
+    grant_list.add_argument(
+        "--status", type=EnrollmentGrantStatus, choices=list(EnrollmentGrantStatus)
+    )
+    grant_list.add_argument("--issued-by", type=UUID, help="filter by issuing operator UUID")
 
     agents = commands.add_parser("agents", help="inspect agent inventory")
     agent_commands = agents.add_subparsers(dest="agent_command", required=True)
@@ -132,12 +138,13 @@ def _parser() -> argparse.ArgumentParser:
         "clear", help="reset selections for this server/operator"
     )
 
-    for command in (agent_list, task_list, audit_list):
+    for command in (agent_list, task_list, audit_list, grant_list):
         command.add_argument("--limit", type=_page_limit, default=50, help="page size (1-100)")
         command.add_argument("--offset", type=_page_offset, default=0, help="offset (0-1000000)")
     for command in (
         issue,
         revoke,
+        grant_list,
         agent_list,
         agent_use,
         task_list,
@@ -240,6 +247,15 @@ def _run_api_command(arguments: argparse.Namespace, settings: Settings) -> None:
                 limit=arguments.limit,
                 offset=arguments.offset,
             )
+        elif arguments.grant_command == "list":
+            response = client.list_grants(
+                status=arguments.status,
+                issued_by_operator_id=(
+                    OperatorId(arguments.issued_by) if arguments.issued_by is not None else None
+                ),
+                limit=arguments.limit,
+                offset=arguments.offset,
+            )
         elif request is not None:
             response = client.issue_grant(request)
         else:
@@ -274,7 +290,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     except ValidationError:
         message = (
             "Invalid grant data; check the lifetime (60-86400) and API response."
-            if arguments.command == "grants"
+            if arguments.command == "grants" and arguments.grant_command == "issue"
             else "API returned invalid response data."
         )
         parser.exit(1, f"{message}\n")

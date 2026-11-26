@@ -13,9 +13,11 @@ from c2_relay.models import (
     AuditEvent,
     DomainModel,
     EnrollmentGrant,
+    EnrollmentGrantStatus,
     RegisteredAgent,
     StoredActionResult,
     Task,
+    UtcDateTime,
 )
 
 
@@ -41,6 +43,18 @@ class EnrollmentGrantCreateRequest(TransportModel):
 class EnrollmentGrantIssueResponse(DomainModel):
     grant: EnrollmentGrant
     token: Annotated[str, Field(min_length=72, max_length=172)]
+
+
+class EnrollmentGrantSummary(EnrollmentGrant):
+    status: EnrollmentGrantStatus
+
+
+class EnrollmentGrantListResponse(DomainModel):
+    items: tuple[EnrollmentGrantSummary, ...]
+    total: int
+    limit: int
+    offset: int
+    evaluated_at: UtcDateTime
 
 
 class CheckInRequest(AgentMetadata):

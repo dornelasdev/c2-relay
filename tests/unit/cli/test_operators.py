@@ -16,6 +16,7 @@ from c2_relay.api.schemas import (
     AuditEventListResponse,
     EnrollmentGrantCreateRequest,
     EnrollmentGrantIssueResponse,
+    EnrollmentGrantListResponse,
     StoredResultResponse,
     TaskCreateRequest,
     TaskListResponse,
@@ -32,6 +33,7 @@ from c2_relay.models import (
     AuditEventType,
     EnrollmentGrant,
     EnrollmentGrantId,
+    EnrollmentGrantStatus,
     HostnameAction,
     HostnameOutput,
     Operator,
@@ -274,6 +276,7 @@ def test_corrupt_context_is_sanitized_and_unrelated_commands_can_bypass_it(
         ["agents", "list"],
         ["audit", "list"],
         ["grants", "issue"],
+        ["grants", "list"],
         ["tasks", "list", "--all-agents"],
         ["tasks", "list", "--agent-id", str(AGENT_ID)],
     ):
@@ -289,6 +292,13 @@ def configured_cli(tmp_path: Path) -> Iterator[tuple[MagicMock, MagicMock]]:
     client.issue_grant.return_value = EnrollmentGrantIssueResponse(grant=GRANT, token=TOKEN)
     client.revoke_grant.return_value = GRANT.model_copy(
         update={"revoked_at": NOW, "revoked_by_operator_id": OPERATOR_ID}
+    )
+    client.list_grants.return_value = EnrollmentGrantListResponse(
+        items=(),
+        total=0,
+        limit=50,
+        offset=0,
+        evaluated_at=NOW,
     )
     client.list_agents.return_value = AgentListResponse(items=(), total=0, limit=50, offset=0)
     client.get_agent.return_value = RegisteredAgent(
@@ -582,6 +592,32 @@ def test_operator_cli_invalid_url_error_is_sanitized(
     [
         (["agents", "list"], "list_agents", {"status": None, "limit": 50, "offset": 0}),
         (
+            ["grants", "list"],
+            "list_grants",
+            {"status": None, "issued_by_operator_id": None, "limit": 50, "offset": 0},
+        ),
+        (
+            [
+                "grants",
+                "list",
+                "--status",
+                "pending",
+                "--issued-by",
+                str(OPERATOR_ID),
+                "--limit",
+                "2",
+                "--offset",
+                "1",
+            ],
+            "list_grants",
+            {
+                "status": EnrollmentGrantStatus.PENDING,
+                "issued_by_operator_id": OPERATOR_ID,
+                "limit": 2,
+                "offset": 1,
+            },
+        ),
+        (
             ["agents", "list", "--status", "disabled", "--limit", "1", "--offset", "2"],
             "list_agents",
             {"status": AgentStatus.DISABLED, "limit": 1, "offset": 2},
@@ -681,7 +717,7 @@ def test_operator_cli_read_commands_forward_typed_filters_and_preserve_json(
     client.revoke_grant.assert_not_called()
 
 
-@pytest.mark.parametrize("command", ["agents", "tasks", "audit"])
+@pytest.mark.parametrize("command", ["agents", "tasks", "audit", "grants"])
 @pytest.mark.parametrize(
     "option, value",
     [
@@ -720,6 +756,8 @@ def test_operator_cli_rejects_invalid_pagination_before_credential_input(
         ["agents", "list", "--status", "unknown"],
         ["tasks", "list", "--status", "unknown"],
         ["audit", "list", "--event-type", "unknown"],
+        ["grants", "list", "--status", "active"],
+        ["grants", "list", "--issued-by", "not-a-uuid"],
     ],
 )
 def test_operator_cli_rejects_invalid_identifiers_and_enum_filters(
@@ -733,15 +771,22 @@ def test_operator_cli_rejects_invalid_identifiers_and_enum_filters(
     factory.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "command, method",
+    [(["tasks", "show", str(TASK_ID)], "get_task"), (["grants", "list"], "list_grants")],
+)
 def test_operator_cli_invalid_read_response_is_sanitized(
-    configured_cli: tuple[MagicMock, MagicMock], capsys: pytest.CaptureFixture[str]
+    configured_cli: tuple[MagicMock, MagicMock],
+    capsys: pytest.CaptureFixture[str],
+    command: list[str],
+    method: str,
 ) -> None:
     client, _ = configured_cli
     with pytest.raises(ValidationError) as validation:
         Task.model_validate({"credential": CREDENTIAL})
-    client.get_task.side_effect = validation.value
+    getattr(client, method).side_effect = validation.value
     with pytest.raises(SystemExit) as error:
-        main(["tasks", "show", str(TASK_ID)])
+        main(command)
     assert error.value.code == 1
     output = capsys.readouterr()
     assert "API returned invalid response data" in output.err
@@ -751,18 +796,26 @@ def test_operator_cli_invalid_read_response_is_sanitized(
 
 
 @pytest.mark.parametrize("status", [401, 404])
+@pytest.mark.parametrize(
+    "command, method",
+    [(["tasks", "result", str(TASK_ID)], "get_task_result"), (["grants", "list"], "list_grants")],
+)
 def test_operator_cli_read_http_errors_do_not_print_raw_bodies(
-    configured_cli: tuple[MagicMock, MagicMock], capsys: pytest.CaptureFixture[str], status: int
+    configured_cli: tuple[MagicMock, MagicMock],
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    command: list[str],
+    method: str,
 ) -> None:
     client, _ = configured_cli
     request = httpx2.Request("GET", f"http://relay.test/api/v1/tasks/{TASK_ID}/result")
-    client.get_task_result.side_effect = httpx2.HTTPStatusError(
+    getattr(client, method).side_effect = httpx2.HTTPStatusError(
         CREDENTIAL,
         request=request,
         response=httpx2.Response(status, request=request, json={"detail": TOKEN}),
     )
     with pytest.raises(SystemExit) as error:
-        main(["tasks", "result", str(TASK_ID)])
+        main(command)
     assert error.value.code == 1
     output = capsys.readouterr()
     assert f"HTTP {status}" in output.err

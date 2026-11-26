@@ -23,6 +23,7 @@ from c2_relay.models import (
     AgentMetadata,
     EnrollmentGrant,
     EnrollmentGrantId,
+    EnrollmentGrantStatus,
     Operator,
     OperatorId,
 )
@@ -243,3 +244,73 @@ def test_grant_repository_persists_redemption_and_refuses_reuse(engine: Engine) 
         assert not repository.redeem_if_pending(
             GRANT_ID, agent_id=AGENT_ID, now=NOW + timedelta(seconds=1)
         )
+
+
+def test_grant_inventory_filters_pages_and_preserves_terminal_statuses(engine: Engine) -> None:
+    other_operator = OperatorId(UUID(int=99))
+    with Session(engine) as session:
+        OperatorRepository(session).add(
+            Operator(id=other_operator, name="Other issuer", created_at=NOW),
+            digest_credential("other-secret"),
+        )
+        repository = EnrollmentGrantRepository(session)
+        outcomes: list[dict[str, object]] = [
+            {},
+            {"revoked_at": NOW, "revoked_by_operator_id": OPERATOR_ID},
+            {"redeemed_at": NOW, "redeemed_by_agent_id": AGENT_ID},
+            {"created_at": NOW - timedelta(hours=1), "expires_at": NOW},
+            {"created_at": NOW - timedelta(hours=1), "expires_at": NOW - timedelta(seconds=1)},
+            {
+                "created_at": NOW - timedelta(hours=1),
+                "expires_at": NOW + timedelta(seconds=1),
+                "issued_by_operator_id": other_operator,
+            },
+        ]
+        for index, outcome in enumerate(outcomes, start=1):
+            grant = EnrollmentGrant.model_validate(
+                {
+                    "id": EnrollmentGrantId(UUID(int=index)),
+                    "issued_by_operator_id": OPERATOR_ID,
+                    "created_at": NOW,
+                    "expires_at": NOW + timedelta(minutes=15),
+                    **outcome,
+                }
+            )
+            repository.add(grant, digest_enrollment_token(f"inventory-{index}"))
+        session.commit()
+
+        def ids(
+            status: EnrollmentGrantStatus | None,
+            issuer: OperatorId | None = None,
+            *,
+            now: datetime = NOW,
+        ) -> tuple[list[int], int]:
+            items, total = repository.list_page(
+                status=status, issued_by_operator_id=issuer, now=now, limit=100, offset=0
+            )
+            assert all("token" not in item.model_dump_json() for item in items)
+            assert all("digest" not in item.model_dump_json() for item in items)
+            return [item.id.int for item in items], total
+
+        assert ids(None) == ([3, 2, 1, 6, 5, 4], 6)
+        assert ids(EnrollmentGrantStatus.PENDING) == ([1, 6], 2)
+        assert ids(EnrollmentGrantStatus.REDEEMED) == ([3], 1)
+        assert ids(EnrollmentGrantStatus.REVOKED) == ([2], 1)
+        assert ids(EnrollmentGrantStatus.EXPIRED) == ([5, 4], 2)
+        assert ids(EnrollmentGrantStatus.PENDING, OPERATOR_ID) == ([1], 1)
+        assert ids(None, other_operator) == ([6], 1)
+        assert ids(None, OperatorId(UUID(int=100))) == ([], 0)
+        assert ids(EnrollmentGrantStatus.PENDING, now=NOW + timedelta(hours=1)) == ([], 0)
+        assert ids(EnrollmentGrantStatus.EXPIRED, now=NOW + timedelta(hours=1)) == ([1, 6, 5, 4], 4)
+        assert ids(EnrollmentGrantStatus.REDEEMED, now=NOW + timedelta(hours=1)) == ([3], 1)
+        assert ids(EnrollmentGrantStatus.REVOKED, now=NOW + timedelta(hours=1)) == ([2], 1)
+        page, total = repository.list_page(
+            status=None, issued_by_operator_id=None, now=NOW, limit=2, offset=2
+        )
+        assert [grant.id.int for grant in page] == [1, 6]
+        assert total == 6
+        page, total = repository.list_page(
+            status=None, issued_by_operator_id=None, now=NOW, limit=2, offset=6
+        )
+        assert page == ()
+        assert total == 6

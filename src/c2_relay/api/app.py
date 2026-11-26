@@ -26,6 +26,8 @@ from c2_relay.api.schemas import (
     CheckInResponse,
     EnrollmentGrantCreateRequest,
     EnrollmentGrantIssueResponse,
+    EnrollmentGrantListResponse,
+    EnrollmentGrantSummary,
     EnrollmentRequest,
     EnrollmentResponse,
     HealthResponse,
@@ -59,6 +61,7 @@ from c2_relay.models import (
     AuditEventType,
     EnrollmentGrant,
     EnrollmentGrantId,
+    EnrollmentGrantStatus,
     Operator,
     OperatorId,
     RegisteredAgent,
@@ -186,6 +189,35 @@ def _router(
                 offset=offset,
             )
         return AuditEventListResponse(items=events, total=total, limit=limit, offset=offset)
+
+    @router.get("/enrollment-grants", response_model=EnrollmentGrantListResponse)
+    def list_enrollment_grants(
+        operator: Annotated[Operator, Depends(require_operator)],
+        status: EnrollmentGrantStatus | None = None,
+        issued_by_operator_id: OperatorId | None = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+        offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0,
+    ) -> EnrollmentGrantListResponse:
+        del operator
+        now = clock()
+        with UnitOfWork(factory) as uow:
+            grants, total = uow.enrollment_grants.list_page(
+                status=status,
+                issued_by_operator_id=issued_by_operator_id,
+                now=now,
+                limit=limit,
+                offset=offset,
+            )
+        return EnrollmentGrantListResponse(
+            items=tuple(
+                EnrollmentGrantSummary(**grant.model_dump(), status=grant.status_at(now))
+                for grant in grants
+            ),
+            total=total,
+            limit=limit,
+            offset=offset,
+            evaluated_at=now,
+        )
 
     @router.post(
         "/enrollment-grants",

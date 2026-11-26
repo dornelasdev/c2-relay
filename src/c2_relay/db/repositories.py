@@ -26,6 +26,7 @@ from c2_relay.models import (
     AuditEventType,
     EnrollmentGrant,
     EnrollmentGrantId,
+    EnrollmentGrantStatus,
     Operator,
     OperatorId,
     OperatorStatus,
@@ -212,6 +213,44 @@ class EnrollmentGrantRepository:
     def token_digest_for(self, grant_id: EnrollmentGrantId) -> EnrollmentTokenDigest | None:
         row = self._session.get(EnrollmentGrantRow, grant_id)
         return None if row is None else EnrollmentTokenDigest(row.token_digest)
+
+    def list_page(
+        self,
+        *,
+        status: EnrollmentGrantStatus | None,
+        issued_by_operator_id: OperatorId | None,
+        now: datetime,
+        limit: int,
+        offset: int,
+    ) -> tuple[tuple[EnrollmentGrant, ...], int]:
+        filters = []
+        if issued_by_operator_id is not None:
+            filters.append(EnrollmentGrantRow.issued_by_operator_id == issued_by_operator_id)
+        if status is EnrollmentGrantStatus.REDEEMED:
+            filters.append(EnrollmentGrantRow.redeemed_at.is_not(None))
+        elif status is EnrollmentGrantStatus.REVOKED:
+            filters.append(EnrollmentGrantRow.revoked_at.is_not(None))
+        elif status is not None:
+            filters.extend(
+                [
+                    EnrollmentGrantRow.redeemed_at.is_(None),
+                    EnrollmentGrantRow.revoked_at.is_(None),
+                    EnrollmentGrantRow.expires_at <= now
+                    if status is EnrollmentGrantStatus.EXPIRED
+                    else EnrollmentGrantRow.expires_at > now,
+                ]
+            )
+        total = self._session.scalar(
+            select(func.count()).select_from(EnrollmentGrantRow).where(*filters)
+        )
+        rows = self._session.scalars(
+            select(EnrollmentGrantRow)
+            .where(*filters)
+            .order_by(EnrollmentGrantRow.created_at.desc(), EnrollmentGrantRow.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        return tuple(self._to_domain(row) for row in rows), int(total or 0)
 
     def redeem_if_pending(
         self,
