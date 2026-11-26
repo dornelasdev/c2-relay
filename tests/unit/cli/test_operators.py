@@ -17,12 +17,14 @@ from c2_relay.api.schemas import (
     EnrollmentGrantCreateRequest,
     EnrollmentGrantIssueResponse,
     StoredResultResponse,
+    TaskCreateRequest,
     TaskListResponse,
 )
 from c2_relay.cli.context import OperatorContext, OperatorContextStore
 from c2_relay.cli.operators import main
 from c2_relay.core.config import Settings
 from c2_relay.models import (
+    ActionKind,
     ActionSuccess,
     AgentId,
     AgentMetadata,
@@ -311,6 +313,12 @@ def configured_cli(tmp_path: Path) -> Iterator[tuple[MagicMock, MagicMock]]:
         status=TaskStatus.COMPLETED,
         created_at=NOW,
         updated_at=NOW,
+    )
+    client.create_task.return_value = client.get_task.return_value.model_copy(
+        update={"status": TaskStatus.QUEUED}
+    )
+    client.cancel_task.return_value = client.get_task.return_value.model_copy(
+        update={"status": TaskStatus.CANCELLED}
     )
     client.get_task_result.return_value = StoredResultResponse(
         item=StoredActionResult(
@@ -761,4 +769,267 @@ def test_operator_cli_read_http_errors_do_not_print_raw_bodies(
     assert CREDENTIAL not in output.err + output.out
     assert TOKEN not in output.err + output.out
     assert output.out == ""
+    client.close.assert_called_once()
+
+
+@pytest.mark.parametrize("action", list(ActionKind))
+@pytest.mark.parametrize("explicit_agent", [True, False])
+def test_operator_creates_an_allowlisted_task_and_remembers_it(
+    configured_cli: tuple[MagicMock, MagicMock],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    action: ActionKind,
+    explicit_agent: bool,
+) -> None:
+    client, _ = configured_cli
+    store = save_selection(tmp_path)
+    agent_id = AgentId(UUID(int=42)) if explicit_agent else AGENT_ID
+    request = TaskCreateRequest.model_validate({"agent_id": agent_id, "action": {"kind": action}})
+    client.create_task.return_value = client.create_task.return_value.model_copy(
+        update={"agent_id": agent_id, "action": request.action}
+    )
+    flags = (
+        ["--agent-id", str(agent_id), "--idempotency-key", "my-task-key-12345"]
+        if explicit_agent
+        else []
+    )
+    main(["tasks", "create", action.value, *flags])
+    client.create_task.assert_called_once_with(
+        request, idempotency_key="my-task-key-12345" if explicit_agent else None
+    )
+    assert json.loads(capsys.readouterr().out)["id"] == str(TASK_ID)
+    saved = store.load("http://127.0.0.1:8000", OPERATOR_ID)
+    assert saved.last_task_id == TASK_ID
+    assert saved.selected_agent_id == AGENT_ID
+    client.close.assert_called_once()
+
+
+@pytest.mark.parametrize("command", ["create", "cancel", "wait"])
+def test_task_commands_require_a_target_in_the_current_scope(
+    configured_cli: tuple[MagicMock, MagicMock],
+    command: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    client, _ = configured_cli
+    with pytest.raises(SystemExit) as error:
+        main(["tasks", command, *(["host.hostname"] if command == "create" else [])])
+    assert error.value.code == 1
+    message = "No selected agent" if command == "create" else "No last task"
+    assert message in capsys.readouterr().err
+    client.create_task.assert_not_called()
+    client.cancel_task.assert_not_called()
+    client.get_task.assert_not_called()
+    client.close.assert_called_once()
+
+
+@pytest.mark.parametrize("mismatch", ["agent", "action"])
+def test_task_creation_checks_the_returned_target_and_action(
+    configured_cli: tuple[MagicMock, MagicMock],
+    tmp_path: Path,
+    mismatch: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    client, _ = configured_cli
+    save_selection(tmp_path)
+    path = tmp_path / "operator-context.json"
+    previous = path.read_bytes()
+    changes = (
+        {"agent_id": AgentId(UUID(int=42))}
+        if mismatch == "agent"
+        else {
+            "action": TaskCreateRequest.model_validate(
+                {"agent_id": AGENT_ID, "action": {"kind": "host.current_user"}}
+            ).action
+        }
+    )
+    client.create_task.return_value = client.create_task.return_value.model_copy(update=changes)
+    with pytest.raises(SystemExit) as error:
+        main(["tasks", "create", "host.hostname"])
+    assert error.value.code == 1
+    assert "different target or action" in capsys.readouterr().err
+    assert path.read_bytes() == previous
+    assert client.create_task.call_count == 1
+
+
+@pytest.mark.parametrize("command", ["cancel", "wait"])
+@pytest.mark.parametrize("explicit", [True, False])
+def test_task_cancel_and_wait_use_last_task_or_explicit_id(
+    configured_cli: tuple[MagicMock, MagicMock],
+    tmp_path: Path,
+    command: str,
+    explicit: bool,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    client, _ = configured_cli
+    store = save_selection(tmp_path)
+    main(
+        [
+            "tasks",
+            command,
+            *([str(TASK_ID)] if explicit else []),
+            "--server-url",
+            "http://127.0.0.1:8000",
+        ]
+    )
+    task = json.loads(capsys.readouterr().out)
+    assert task["id"] == str(TASK_ID)
+    if command == "cancel":
+        client.cancel_task.assert_called_once_with(task_id=TASK_ID)
+        assert task["status"] == "cancelled"
+    else:
+        assert client.get_task.call_args.kwargs["task_id"] == TASK_ID
+        assert 0 < client.get_task.call_args.kwargs["timeout"] <= 10
+        assert task["status"] == "completed"
+    assert store.load("http://127.0.0.1:8000", OPERATOR_ID).last_task_id == TASK_ID
+    client.close.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ["wrong-id", "wrong-status"])
+def test_task_cancellation_requires_a_matching_cancelled_response(
+    configured_cli: tuple[MagicMock, MagicMock],
+    tmp_path: Path,
+    failure: str,
+) -> None:
+    client, _ = configured_cli
+    save_selection(tmp_path)
+    path = tmp_path / "operator-context.json"
+    previous = path.read_bytes()
+    updates = (
+        {"id": TaskId(UUID(int=42))} if failure == "wrong-id" else {"status": TaskStatus.QUEUED}
+    )
+    client.cancel_task.return_value = client.cancel_task.return_value.model_copy(update=updates)
+    with pytest.raises(SystemExit) as error:
+        main(["tasks", "cancel"])
+    assert error.value.code == 1
+    assert path.read_bytes() == previous
+    assert client.cancel_task.call_count == 1
+
+
+@pytest.mark.parametrize("command", ["create", "cancel", "show"])
+def test_successful_task_response_is_not_hidden_by_a_local_write_failure(
+    configured_cli: tuple[MagicMock, MagicMock],
+    tmp_path: Path,
+    command: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    client, _ = configured_cli
+    save_selection(tmp_path)
+    path = tmp_path / "operator-context.json"
+    previous = path.read_bytes()
+    with (
+        patch("c2_relay.core.storage.os.replace", side_effect=PermissionError("private-path")),
+        pytest.raises(SystemExit) as error,
+    ):
+        main(["tasks", command, *(["host.hostname"] if command == "create" else [])])
+    assert error.value.code == 1
+    output = capsys.readouterr()
+    assert json.loads(output.out)["id"] == str(TASK_ID)
+    assert "API request succeeded" in output.err
+    assert "private-path" not in output.err
+    assert path.read_bytes() == previous
+    assert (
+        client.create_task.call_count + client.cancel_task.call_count + client.get_task.call_count
+        == 1
+    )
+
+
+@pytest.mark.parametrize("command", ["create", "cancel", "wait"])
+def test_corrupt_context_prevents_task_mutations_and_waiting(
+    configured_cli: tuple[MagicMock, MagicMock],
+    tmp_path: Path,
+    command: str,
+) -> None:
+    client, _ = configured_cli
+    path = tmp_path / "operator-context.json"
+    path.write_text("private-secret")
+    path.chmod(0o600)
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "tasks",
+                command,
+                *(
+                    ["host.hostname", "--agent-id", str(AGENT_ID)]
+                    if command == "create"
+                    else [str(TASK_ID)]
+                ),
+            ]
+        )
+    client.create_task.assert_not_called()
+    client.cancel_task.assert_not_called()
+    client.get_task.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "command, method", [("create", "create_task"), ("cancel", "cancel_task"), ("wait", "get_task")]
+)
+@pytest.mark.parametrize("status", [401, 404, 409, 429, 503])
+def test_task_command_http_errors_are_sanitized_and_not_retried(
+    configured_cli: tuple[MagicMock, MagicMock],
+    tmp_path: Path,
+    command: str,
+    method: str,
+    status: int,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    client, _ = configured_cli
+    save_selection(tmp_path)
+    request = httpx2.Request("POST", "http://relay.test")
+    operation = getattr(client, method)
+    operation.side_effect = httpx2.HTTPStatusError(
+        CREDENTIAL, request=request, response=httpx2.Response(status, request=request, text=TOKEN)
+    )
+    with pytest.raises(SystemExit) as error:
+        main(["tasks", command, *(["host.hostname"] if command == "create" else [])])
+    assert error.value.code == 1
+    output = capsys.readouterr()
+    assert f"HTTP {status}" in output.err
+    assert CREDENTIAL not in output.err + output.out
+    assert TOKEN not in output.err + output.out
+    assert output.out == ""
+    assert operation.call_count == 1
+    client.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["create", "shell.exec"],
+        ["create", "host.hostname", "--agent-id", "invalid"],
+        ["create", "host.hostname", "--idempotency-key", "short"],
+        ["create", "host.hostname", "--idempotency-key", "x" * 129],
+        ["create", "host.hostname", "--idempotency-key", "not valid key 12345"],
+        ["wait", "invalid"],
+        ["cancel", "invalid"],
+        ["wait", "--timeout", "0"],
+        ["wait", "--timeout", "3601"],
+        ["wait", "--poll-interval", "0"],
+        ["wait", "--poll-interval", "61"],
+    ],
+)
+def test_task_command_arguments_are_validated_before_authentication(
+    configured_cli: tuple[MagicMock, MagicMock],
+    arguments: list[str],
+) -> None:
+    _, factory = configured_cli
+    with patch("c2_relay.cli.operators.getpass") as prompt, pytest.raises(SystemExit) as error:
+        main(["tasks", *arguments])
+    assert error.value.code == 2
+    prompt.assert_not_called()
+    factory.assert_not_called()
+
+
+def test_interrupting_task_wait_closes_the_client_without_cancelling(
+    configured_cli: tuple[MagicMock, MagicMock],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    client, _ = configured_cli
+    save_selection(tmp_path)
+    client.get_task.side_effect = KeyboardInterrupt()
+    with pytest.raises(SystemExit) as error:
+        main(["tasks", "wait", "--timeout", "3600", "--poll-interval", "60"])
+    assert error.value.code == 1
+    assert "interrupted" in capsys.readouterr().err
+    client.cancel_task.assert_not_called()
     client.close.assert_called_once()

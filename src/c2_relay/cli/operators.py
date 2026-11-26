@@ -1,6 +1,7 @@
-"""Operator provisioning, enrollment, and read-only API commands."""
+"""Operator provisioning, enrollment, and API commands."""
 
 import argparse
+import re
 import warnings
 from collections.abc import Sequence
 from getpass import GetPassWarning, getpass
@@ -12,10 +13,12 @@ from pydantic import SecretStr, ValidationError
 from c2_relay.api.schemas import EnrollmentGrantCreateRequest
 from c2_relay.cli.client import OperatorClient, normalize_server_url
 from c2_relay.cli.context import OperatorContext, OperatorContextError, OperatorContextStore
+from c2_relay.cli.tasks import OperatorTaskError, run_task_command
 from c2_relay.core.config import Settings, get_settings
 from c2_relay.core.security import parse_operator_credential
 from c2_relay.db.session import create_database_engine, create_session_factory
 from c2_relay.models import (
+    ActionKind,
     AgentId,
     AgentStatus,
     AuditEventType,
@@ -42,6 +45,28 @@ def _page_offset(value: str) -> int:
     return parsed
 
 
+def _wait_timeout(value: str) -> int:
+    parsed = int(value)
+    if not 1 <= parsed <= 3600:
+        raise argparse.ArgumentTypeError("timeout must be between 1 and 3600 seconds")
+    return parsed
+
+
+def _poll_interval(value: str) -> int:
+    parsed = int(value)
+    if not 1 <= parsed <= 60:
+        raise argparse.ArgumentTypeError("poll interval must be between 1 and 60 seconds")
+    return parsed
+
+
+def _idempotency_key(value: str) -> str:
+    if re.fullmatch(r"[A-Za-z0-9._:-]{16,128}", value) is None:
+        raise argparse.ArgumentTypeError(
+            "idempotency key must have 16-128 ASCII letters, digits, or . _ : -"
+        )
+    return value
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="c2-relay-operator")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -63,7 +88,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     agent_use.add_argument("agent_id", type=UUID)
 
-    tasks = commands.add_parser("tasks", help="inspect tasks and stored results")
+    tasks = commands.add_parser("tasks", help="create, inspect, wait for, or cancel tasks")
     task_commands = tasks.add_subparsers(dest="task_command", required=True)
     task_list = task_commands.add_parser("list", help="list a page of tasks")
     task_agent = task_list.add_mutually_exclusive_group()
@@ -78,6 +103,16 @@ def _parser() -> argparse.ArgumentParser:
     task_result.add_argument(
         "task_id", type=UUID, nargs="?", help="task UUID; defaults to the last task"
     )
+    task_create = task_commands.add_parser("create", help="queue an allowlisted read-only action")
+    task_create.add_argument("action", type=ActionKind, choices=list(ActionKind))
+    task_create.add_argument("--agent-id", type=UUID, help="override the selected agent")
+    task_create.add_argument("--idempotency-key", type=_idempotency_key)
+    task_wait = task_commands.add_parser("wait", help="wait for a terminal task status")
+    task_wait.add_argument("task_id", type=UUID, nargs="?", help="defaults to the last task")
+    task_wait.add_argument("--timeout", type=_wait_timeout, default=60, help="seconds (1-3600)")
+    task_wait.add_argument("--poll-interval", type=_poll_interval, default=2, help="seconds (1-60)")
+    task_cancel = task_commands.add_parser("cancel", help="cancel a task through the API")
+    task_cancel.add_argument("task_id", type=UUID, nargs="?", help="defaults to the last task")
 
     audit = commands.add_parser("audit", help="inspect audit history")
     audit_commands = audit.add_subparsers(dest="audit_command", required=True)
@@ -108,6 +143,9 @@ def _parser() -> argparse.ArgumentParser:
         task_list,
         task_show,
         task_result,
+        task_create,
+        task_wait,
+        task_cancel,
         audit_list,
         context_show,
         context_clear,
@@ -126,48 +164,6 @@ def _provision(name: str, settings: Settings) -> None:
     print(f"Operator ID: {provisioned.operator.id}")
     print(f"Credential: {provisioned.credential.get_secret_value()}")
     print("Store this credential securely; it will not be shown again.")
-
-
-def _read_task(
-    arguments: argparse.Namespace,
-    client: OperatorClient,
-    store: OperatorContextStore,
-    server_url: str,
-    operator_id: OperatorId,
-) -> DomainModel:
-    if arguments.task_command == "list":
-        agent_id = None
-        if arguments.agent_id is not None:
-            agent_id = AgentId(arguments.agent_id)
-        elif not arguments.all_agents:
-            agent_id = store.load(server_url, operator_id).selected_agent_id
-        return client.list_tasks(
-            agent_id=agent_id,
-            status=arguments.status,
-            limit=arguments.limit,
-            offset=arguments.offset,
-        )
-    context = store.load(server_url, operator_id)
-    task_id = TaskId(arguments.task_id) if arguments.task_id is not None else context.last_task_id
-    if task_id is None:
-        raise OperatorContextError(
-            "No last task for this server/operator. Supply a task UUID first."
-        )
-    response: DomainModel
-    if arguments.task_command == "show":
-        task = client.get_task(task_id=task_id)
-        received_id = task.id
-        response = task
-    else:
-        stored = client.get_task_result(task_id=task_id)
-        received_id = stored.item.result.task_id
-        response = stored
-    if received_id != task_id:
-        raise OperatorContextError(
-            "API returned a different task. Operator context was not changed."
-        )
-    store.save(context.model_copy(update={"last_task_id": task_id}))
-    return response
 
 
 def _run_api_command(arguments: argparse.Namespace, settings: Settings) -> None:
@@ -220,7 +216,14 @@ def _run_api_command(arguments: argparse.Namespace, settings: Settings) -> None:
                     status=arguments.status, limit=arguments.limit, offset=arguments.offset
                 )
         elif arguments.command == "tasks":
-            response = _read_task(arguments, client, store, server_url, parsed.operator_id)
+            response = run_task_command(
+                arguments,
+                client,
+                store,
+                server_url,
+                parsed.operator_id,
+                request_timeout=settings.operator_request_timeout,
+            )
         elif arguments.command == "audit":
             response = client.list_audit_events(
                 event_type=arguments.event_type,
@@ -262,7 +265,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         parser.exit(1, "Hidden credential input unavailable; set C2_RELAY_OPERATOR_CREDENTIAL.\n")
     except KeyboardInterrupt:
         parser.exit(1, "Operator command interrupted.\n")
-    except OperatorContextError as error:
+    except (OperatorContextError, OperatorTaskError) as error:
         parser.exit(1, f"{error}\n")
     except httpx2.HTTPStatusError as error:
         parser.exit(1, f"API request failed (HTTP {error.response.status_code}).\n")

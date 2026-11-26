@@ -11,6 +11,7 @@ from c2_relay.api.schemas import (
     EnrollmentGrantCreateRequest,
     EnrollmentGrantIssueResponse,
     StoredResultResponse,
+    TaskCreateRequest,
     TaskListResponse,
 )
 from c2_relay.models import (
@@ -108,8 +109,32 @@ class OperatorClient:
             self._get("/api/v1/tasks", agent_id=agent_id, status=status, limit=limit, offset=offset)
         )
 
-    def get_task(self, task_id: TaskId) -> Task:
-        return Task.model_validate_json(self._get(f"/api/v1/tasks/{task_id}"))
+    def create_task(
+        self, request: TaskCreateRequest, *, idempotency_key: str | None = None
+    ) -> Task:
+        headers = self._authorization()
+        if idempotency_key is not None:
+            headers["Idempotency-Key"] = idempotency_key
+        response = self._client.post(
+            "/api/v1/tasks",
+            headers=headers,
+            json=request.model_dump(mode="json"),
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        return Task.model_validate_json(response.content)
+
+    def cancel_task(self, task_id: TaskId) -> Task:
+        response = self._client.post(
+            f"/api/v1/tasks/{task_id}/cancel",
+            headers=self._authorization(),
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        return Task.model_validate_json(response.content)
+
+    def get_task(self, task_id: TaskId, *, timeout: float | None = None) -> Task:
+        return Task.model_validate_json(self._get(f"/api/v1/tasks/{task_id}", timeout=timeout))
 
     def get_task_result(self, task_id: TaskId) -> StoredResultResponse:
         return StoredResultResponse.model_validate_json(
@@ -140,12 +165,15 @@ class OperatorClient:
             )
         )
 
-    def _get(self, path: str, **params: str | int | UUID | None) -> bytes:
+    def _get(
+        self, path: str, *, timeout: float | None = None, **params: str | int | UUID | None
+    ) -> bytes:
         response = self._client.get(
             path,
             headers=self._authorization(),
             params={key: str(value) for key, value in params.items() if value is not None},
             follow_redirects=False,
+            timeout=httpx2.USE_CLIENT_DEFAULT if timeout is None else timeout,
         )
         response.raise_for_status()
         return response.content

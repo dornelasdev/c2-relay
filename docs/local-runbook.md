@@ -116,8 +116,7 @@ The output is JSON with the API's existing shape: lists contain `items`, `total`
 a stored result returns HTTP 404, which the CLI reports with a nonzero exit status.
 
 These commands perform GET requests using operator credentials. They preserve the same timeout,
-redirect refusal, response validation, and error redaction as the grant commands. CLI task creation
-and cancellation are not implemented yet.
+redirect refusal, response validation, and error redaction as the grant commands.
 
 ### Local agent and task context
 
@@ -142,8 +141,8 @@ server still authenticates every API request and checks its current state.
 `tasks list` defaults to the selected agent, or all agents if none is selected. An explicit
 `--agent-id` overrides the selection; `--all-agents` bypasses it. These flags are mutually
 exclusive. Neither flag changes the saved selection. `tasks show` and `tasks result` accept an
-explicit task UUID or fall back to the last successfully inspected task. A successful detail or
-result read updates that last-task reference, but never changes the selected agent, even when
+explicit task UUID or fall back to the last remembered task. Successful task creation, inspection,
+waiting, and cancellation update that reference, but never change the selected agent, even when
 the task belongs to a different agent. Failed reads preserve the previous context. Without a
 last task, omitting the UUID fails locally.
 
@@ -165,6 +164,64 @@ being overwritten. Inspect the configured path and permissions; if necessary, re
 non-secret context file and select the agent again. Inventory, audit, and grant commands do not
 read this file; explicit-agent and all-agent task listings can also bypass it. Concurrent CLI
 sessions share this file, with the last successful write winning.
+
+## Task workflows from the CLI (Unreleased)
+
+With the API and enrolled agent running, select the agent and queue one of the existing actions:
+
+```bash
+uv run c2-relay-operator agents use <agent_id>
+uv run c2-relay-operator tasks create host.hostname --idempotency-key hostname-check-0001
+uv run c2-relay-operator tasks wait --timeout 60 --poll-interval 2
+uv run c2-relay-operator tasks result
+```
+
+`tasks create` accepts only `host.hostname`, `host.current_user`, and `host.operating_system`.
+It uses the selected agent unless `--agent-id <agent_id>` is supplied. An explicit target does
+not change the selected agent. The API still validates the target's existence and active status;
+a saved selection does not bypass these checks. The output is the task object, and its ID becomes
+the last task in the current server/operator context. There is no arbitrary command input.
+
+The optional `--idempotency-key` accepts 16-128 ASCII letters, digits, or `.`, `_`, `:`, and `-`,
+matching the API's header rules. Reuse the same key, operator, agent, and action when deliberately
+retrying the same creation: the API returns the original task, even if it has since completed.
+Reusing a key with a different target or action returns HTTP 409. Choose a new key for a new task.
+Omitting a key creates a separate task for each successful request. The CLI does not generate,
+save, or automatically retry keys. After a lost response, inspect task inventory before retrying;
+if the first request used a key, reuse it rather than risk a duplicate.
+
+`tasks wait [task_id]` polls task detail with GET requests until `completed`, `failed`, `expired`,
+or `cancelled`. It defaults to the last task, a 60-second polling deadline, and a 2-second interval.
+`--timeout` accepts integer seconds from 1 through 3600; `--poll-interval` accepts 1 through 60.
+Each poll caps its HTTP timeout to the smaller of the configured request timeout and remaining
+wait budget, and sleeps never extend beyond that budget. HTTP timeouts apply to network phases,
+not a strict total wall-clock deadline. Connection and HTTP errors stop the command without retries.
+
+Waiting prints the final task object and exits successfully when any terminal status is observed;
+this does not imply the action succeeded. Check `status`, then use `tasks result` when a result
+exists. Polling timeout or Ctrl-C exits with status 1 and does not cancel the server-side task or
+replace the saved last task. Inspect with `tasks show <task_id>` or wait again. Waiting does not
+start the agent, renew its lease, or claim work on its behalf.
+
+For a queued cancellation example, stop the agent first so it cannot complete the task immediately:
+
+```bash
+uv run c2-relay-operator tasks create host.current_user
+uv run c2-relay-operator tasks cancel
+uv run c2-relay-operator tasks show
+```
+
+`tasks cancel [task_id]` defaults to the last task and calls the existing cancellation endpoint.
+Repeated cancellation returns the same cancelled task without duplicate audit events. Completed,
+failed, or expired tasks cannot be cancelled (HTTP 409); unknown IDs return HTTP 404. Cancellation
+changes server task state, not the running process: it does not guarantee interruption of an action
+already executing. Resume the agent when the queued-cancellation check is finished.
+
+Creation and cancellation use POST requests with the operator credential, never agent credentials
+or direct database access. Malformed local context prevents these requests. If the API succeeds
+but saving context fails, the CLI still prints the task JSON and exits with status 1 with a local
+storage warning. Use the returned ID, correct the context path/permissions, and do not interpret
+that warning as a failed server request or blindly create another task.
 
 ## Enroll and run the agent
 

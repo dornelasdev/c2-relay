@@ -65,23 +65,29 @@ The agent persists its issued identity and any result awaiting delivery in owner
 files. Its runtime supports only the three documented read-only host actions; it does not invoke
 a shell.
 
-## Operator inspection (Unreleased)
+## Operator CLI (Unreleased)
 
-The development branch includes read-only CLI commands for existing agents, tasks, results,
-and audit events:
+The development branch includes CLI task workflows and inspection of agents, results, and
+audit events:
 
 ```bash
 uv run c2-relay-operator agents list --status active
 uv run c2-relay-operator agents use <agent_id>
+uv run c2-relay-operator tasks create host.hostname --idempotency-key hostname-check-0001
+uv run c2-relay-operator tasks wait --timeout 60
+uv run c2-relay-operator tasks result
 uv run c2-relay-operator tasks list --status completed
 uv run c2-relay-operator tasks show <task_id>
-uv run c2-relay-operator tasks result
 uv run c2-relay-operator context show
 uv run c2-relay-operator audit list --event-type task.completed
 ```
 
 Replace the placeholders with their UUIDs. `agents use` remembers an active agent for task
-listing; `tasks show <task_id>` remembers a task so later `show` or `result` calls can omit its ID.
+listing and creation. Creating or inspecting a task remembers its ID for `show`, `result`,
+`wait`, or `cancel`. Waiting observes a terminal status without cancelling on timeout; inspect
+the returned status to distinguish completion from failure, expiry, or cancellation.
+`tasks cancel [task_id]` uses the existing server-side cancellation rules. Task creation is never
+retried automatically; reuse an explicit idempotency key for an intentional retry of the same task.
 Use `tasks list --all-agents` to bypass the selected agent and `context clear` to reset selections.
 The ignored `.local/operator-context.json` file stores only references, scoped to the server URL
 and operator ID, not credentials. Commands use the operator credential through the existing

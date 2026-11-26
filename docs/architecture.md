@@ -176,10 +176,22 @@ and pagination bounds before credential input or network requests. Each list com
 one page with the same defaults and limits as the API; it does not automatically enumerate all
 records. Task and stored-result JSON retain their existing response shapes.
 
+`cli/tasks.py` coordinates task creation, inspection, waiting, and cancellation using the existing
+HTTP client and API contracts. Creation accepts only the domain action enum and an optional
+locally validated idempotency key. Neither creation nor cancellation is automatically retried.
+The server remains responsible for active-agent checks, task transitions, idempotency, and audit.
+No new routes, domain actions, database changes, or agent privileges are introduced by these commands.
+
+Waiting uses a monotonic polling deadline with bounded intervals and per-request HTTP timeouts
+capped to the remaining budget. It observes all four terminal states, returning the task object
+rather than claiming or executing work. A successful wait means a terminal state was observed,
+not necessarily action success. Timeout, interruption, and HTTP failures do not cancel the task.
+Network phase timeouts are not a strict total wall-clock deadline.
+
 `cli/context.py` maintains one non-secret selection scope, keyed by normalized API origin and
 operator UUID. `agents use` validates an active agent with the protected individual-agent GET
 endpoint. Task lists default to this selection unless explicitly overridden; successful task
-detail/result reads remember the task ID without retargeting the selected agent. Changing the
+commands remember the task ID without retargeting the selected agent. Changing the
 selected agent clears the last task. Changing the origin/operator yields empty selections,
 and the next write replaces the old scope. Responses with unexpected resource IDs are rejected
 before saving. Context is a convenience rather than an authorization boundary; the API still
@@ -191,6 +203,9 @@ Context rejects malformed files, extra fields, insecure permissions, and symlink
 printing their contents or overwriting them. Its default path is `.local/operator-context.json`;
 no credentials, metadata, or results are written there. This is a single local context file,
 not a multi-profile store; concurrent writes use last-successful-write semantics.
+Task commands validate the local context before a request. If a successful API response cannot
+be remembered due to a local write failure, its JSON is still printed with a nonzero exit and
+sanitized warning, preserving the returned task ID without automatically resending the request.
 
 The CLI obtains the operator credential from a hidden prompt or an optional operator-side
 setting. Credentials are not accepted as command-line arguments. Responses are validated

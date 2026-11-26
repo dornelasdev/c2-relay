@@ -17,6 +17,10 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Context contains only references, uses owner-only atomic storage, and never stores credentials.
 - Added operator-authenticated `GET /api/v1/agents/{agent_id}` for individual agent inspection
   and validated CLI selection, without exposing agent credentials.
+- Added `tasks create`, `tasks wait`, and `tasks cancel` operator CLI commands using the existing
+  task API and allowlisted actions. Creation supports explicit idempotency keys; waiting uses
+  bounded polling without cancelling on timeout. Successful task commands remember their ID,
+  and local context write failures preserve the returned task JSON with a clear warning.
 
 ### Fixed
 

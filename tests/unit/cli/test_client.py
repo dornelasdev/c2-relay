@@ -5,7 +5,7 @@ import httpx2
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from c2_relay.api.schemas import EnrollmentGrantCreateRequest
+from c2_relay.api.schemas import EnrollmentGrantCreateRequest, TaskCreateRequest
 from c2_relay.cli.client import OperatorClient, normalize_server_url
 from c2_relay.models import (
     ActionSuccess,
@@ -324,3 +324,93 @@ def test_operator_client_read_requests_refuse_redirects() -> None:
             client.list_agents()
     assert len(requests) == 1
     assert requests[0].url.host == "relay.test"
+
+
+@pytest.mark.parametrize("key", [None, "task-test-12345678"])
+def test_operator_client_creates_and_cancels_tasks_with_operator_auth(key: str | None) -> None:
+    task = Task(
+        id=TASK_ID, agent_id=AGENT_ID, action=HostnameAction(), created_at=NOW, updated_at=NOW
+    )
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        if request.url.path.endswith("/cancel"):
+            return httpx2.Response(
+                200,
+                json=task.model_copy(update={"status": TaskStatus.CANCELLED}).model_dump(
+                    mode="json"
+                ),
+            )
+        return httpx2.Response(201, json=task.model_dump(mode="json"))
+
+    with httpx2.Client(
+        base_url="http://relay.test", transport=httpx2.MockTransport(handler)
+    ) as http:
+        client = OperatorClient("http://relay.test", CREDENTIAL, timeout=1, client=http)
+        assert (
+            client.create_task(
+                TaskCreateRequest(agent_id=AGENT_ID, action=HostnameAction()), idempotency_key=key
+            )
+            == task
+        )
+        assert client.cancel_task(TASK_ID).status is TaskStatus.CANCELLED
+    assert requests[0].url.path == "/api/v1/tasks"
+    assert (
+        requests[0].read()
+        == f'{{"agent_id":"{AGENT_ID}","action":{{"kind":"host.hostname"}}}}'.encode()
+    )
+    assert requests[0].headers.get("Idempotency-Key") == key
+    assert requests[1].url.path == f"/api/v1/tasks/{TASK_ID}/cancel"
+    assert "Idempotency-Key" not in requests[1].headers
+    for request in requests:
+        assert request.method == "POST"
+        assert request.headers["authorization"] == f"Bearer {CREDENTIAL.get_secret_value()}"
+        assert not request.url.params
+
+
+@pytest.mark.parametrize("operation", ["create", "cancel"])
+@pytest.mark.parametrize("status", [200, 307, 401, 404, 409, 422, 429, 503])
+def test_operator_client_task_mutations_reject_errors_without_retrying_or_redirecting(
+    operation: str,
+    status: int,
+) -> None:
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(status, headers={"Location": "http://other.test/collect"}, json={})
+
+    with httpx2.Client(
+        base_url="http://relay.test", transport=httpx2.MockTransport(handler), follow_redirects=True
+    ) as http:
+        client = OperatorClient("http://relay.test", CREDENTIAL, timeout=1, client=http)
+        with pytest.raises(ValidationError if status == 200 else httpx2.HTTPStatusError):
+            if operation == "create":
+                client.create_task(TaskCreateRequest(agent_id=AGENT_ID, action=HostnameAction()))
+            else:
+                client.cancel_task(TASK_ID)
+    assert len(requests) == 1
+    assert requests[0].url.host == "relay.test"
+
+
+def test_operator_task_polling_can_shorten_but_not_disable_request_timeout() -> None:
+    task = Task(
+        id=TASK_ID, agent_id=AGENT_ID, action=HostnameAction(), created_at=NOW, updated_at=NOW
+    )
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.extensions["timeout"] == {
+            "connect": 0.5,
+            "read": 0.5,
+            "write": 0.5,
+            "pool": 0.5,
+        }
+        assert not request.url.params
+        return httpx2.Response(200, json=task.model_dump(mode="json"))
+
+    with httpx2.Client(
+        base_url="http://relay.test", transport=httpx2.MockTransport(handler)
+    ) as http:
+        client = OperatorClient("http://relay.test", CREDENTIAL, timeout=10, client=http)
+        assert client.get_task(TASK_ID, timeout=0.5) == task

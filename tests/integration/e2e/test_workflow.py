@@ -10,6 +10,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from starlette.exceptions import StarletteDeprecationWarning
 
 from c2_relay.agent.actions import ActionRegistry
 from c2_relay.agent.client import RelayClient
@@ -205,6 +206,67 @@ def test_assembled_agent_server_workflow(
             "/api/v1/audit-events", headers={"Authorization": f"Bearer {OPERATOR_CREDENTIAL}"}
         ).json()["total"]
         assert audit_after == audit_before
+
+        with (
+            patch("c2_relay.cli.operators.get_settings", return_value=cli_settings),
+            patch("c2_relay.cli.operators.OperatorClient", side_effect=connected_client),
+            patch("c2_relay.cli.operators.create_database_engine") as local_database,
+        ):
+            operator_main(["agents", "use", str(identity.agent_id)])
+            capsys.readouterr()
+            create_arguments = [
+                "tasks",
+                "create",
+                "host.hostname",
+                "--idempotency-key",
+                "workflow-task-12345",
+            ]
+            operator_main(create_arguments)
+            created = json.loads(capsys.readouterr().out)
+            assert created["status"] == "queued"
+            assert created["agent_id"] == str(identity.agent_id)
+            operator_main(create_arguments)
+            assert json.loads(capsys.readouterr().out)["id"] == created["id"]
+            with pytest.raises(SystemExit) as error:
+                operator_main(
+                    [
+                        "tasks",
+                        "create",
+                        "host.current_user",
+                        "--idempotency-key",
+                        "workflow-task-12345",
+                    ]
+                )
+            assert error.value.code == 1
+            assert "HTTP 409" in capsys.readouterr().err
+
+            runtime.run_once(identity)
+            # The in-process transport cannot enforce network timeouts; those are tested separately.
+            with pytest.warns(StarletteDeprecationWarning, match="timeout.*TestClient"):
+                operator_main(["tasks", "wait"])
+            finished = json.loads(capsys.readouterr().out)
+            assert finished["id"] == created["id"]
+            assert finished["status"] == "completed"
+            operator_main(["tasks", "result"])
+            assert json.loads(capsys.readouterr().out)["item"]["result"]["task_id"] == created["id"]
+            operator_main(
+                ["audit", "list", "--task-id", created["id"], "--event-type", "task.created"]
+            )
+            assert json.loads(capsys.readouterr().out)["total"] == 1
+
+            operator_main(["tasks", "create", "host.current_user"])
+            cancelled_id = json.loads(capsys.readouterr().out)["id"]
+            for _ in range(2):
+                operator_main(["tasks", "cancel"])
+                cancelled = json.loads(capsys.readouterr().out)
+                assert cancelled["id"] == cancelled_id
+                assert cancelled["status"] == "cancelled"
+            operator_main(
+                ["audit", "list", "--task-id", cancelled_id, "--event-type", "task.cancelled"]
+            )
+            assert json.loads(capsys.readouterr().out)["total"] == 1
+            assert relay_client.next_task(identity.agent_id, identity.credential) is None
+            local_database.assert_not_called()
 
     with UnitOfWork(factory) as uow:
         persisted_task = uow.tasks.get(task_id)
