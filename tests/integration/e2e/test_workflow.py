@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from starlette.exceptions import StarletteDeprecationWarning
 
+from c2_relay import __version__
 from c2_relay.agent.actions import ActionRegistry
 from c2_relay.agent.client import RelayClient
 from c2_relay.agent.identity import IdentityStore
@@ -288,7 +289,7 @@ def test_openapi_describes_versioned_routes_and_separate_bearer_authentication(
     with TestClient(create_app(settings)) as client:
         schema = client.get("/openapi.json").json()
 
-    assert schema["info"]["version"] == "0.3.0"
+    assert schema["info"]["version"] == __version__
     assert "/api/v1/agents/{agent_id}/tasks/next" in schema["paths"]
     schemes = schema["components"]["securitySchemes"]
     assert set(schemes) == {"OperatorBearer", "AgentBearer"}

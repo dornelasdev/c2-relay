@@ -65,10 +65,10 @@ The agent persists its issued identity and any result awaiting delivery in owner
 files. Its runtime supports only the three documented read-only host actions; it does not invoke
 a shell.
 
-## Operator CLI (Unreleased)
+## Operator CLI
 
-The development branch includes CLI task workflows and inspection of agents, results, and
-audit events:
+The operator CLI supports task workflows and inspection of agents, enrollment grants, results,
+and audit events:
 
 ```bash
 uv run c2-relay-operator agents list --status active
@@ -97,23 +97,24 @@ page; use `--limit` and `--offset` for pagination. See the local runbook for fil
 Grant inventory shows lifecycle status and server evaluation time without returning enrollment
 tokens or their digests. It cannot recover a lost token.
 
-## Upgrading to v0.3.0
+## Upgrading to v0.4.0
 
 Back up the existing database and keep its matching agent identity files before upgrading.
-Synchronize the environment and apply migrations using the same database configuration as the
-server:
+Synchronize the environment with `uv sync --locked --dev`. There is no new migration from
+v0.3.0; a database already at `20261002_0010` is current.
+
+For an older database, apply migrations using the same database configuration as the server:
 
 ```bash
-uv sync --locked --dev
 uv run alembic upgrade head
 ```
 
-Existing enrolled agents retain their identities. New agents use single-use enrollment grants;
-a configured bootstrap token alone no longer enables legacy enrollment.
+Existing enrolled agents retain their identities. Since v0.3.0, new agents use single-use
+enrollment grants by default; a configured bootstrap token alone does not enable legacy enrollment.
 
 ## Platform support
 
-Version `0.3.0` supports Linux and macOS. Host-information actions use cross-platform Python
+Version `0.4.0` supports Linux and macOS. Host-information actions use cross-platform Python
 APIs, but local credential protection currently relies on POSIX `0600` file permissions.
 
 Windows is not considered securely supported yet. Equivalent Windows support requires native

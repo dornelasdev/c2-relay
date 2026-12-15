@@ -1,6 +1,6 @@
 # Local verification runbook
 
-This runbook verifies the v0.3.0 workflow on an authorized local machine.
+This runbook covers the v0.4.0 workflow on an authorized local machine.
 
 ## Prepare
 
@@ -69,9 +69,9 @@ Replace `<grant_id>` with the UUID in `grant.id`, not the full token. Revocation
 updated grant record without a token. Repeating revocation is safe; revoking a redeemed grant
 returns HTTP `409`, while a missing grant returns HTTP `404`.
 
-### Grant inventory (Unreleased)
+### Grant inventory
 
-On the development branch after v0.3.0, inspect existing grants without displaying their tokens:
+Inspect existing grants without displaying their tokens:
 
 ```bash
 uv run c2-relay-operator grants list
@@ -129,10 +129,10 @@ When hidden input is unavailable, the CLI exits rather than falling back to visi
 API errors produce a nonzero exit status and an HTTP status code without printing response
 bodies or credentials.
 
-## Read-only operator CLI (Unreleased)
+## Read-only operator CLI
 
-These commands are available on the development branch after v0.3.0. With the API running, use
-the same operator-side server URL and credential configuration as the grant commands:
+With the API running, use the same operator-side server URL and credential configuration as the
+grant commands:
 
 ```bash
 uv run c2-relay-operator agents list
@@ -208,7 +208,7 @@ non-secret context file and select the agent again. Inventory, audit, and grant 
 read this file; explicit-agent and all-agent task listings can also bypass it. Concurrent CLI
 sessions share this file, with the last successful write winning.
 
-## Task workflows from the CLI (Unreleased)
+## Task workflows from the CLI
 
 With the API and enrolled agent running, select the agent and queue one of the existing actions:
 

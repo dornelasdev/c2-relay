@@ -20,7 +20,7 @@ dependency on FastAPI, SQLAlchemy, or a wire transport.
 
 - Agent metadata contains bounded self-reported host facts. Network addresses are deliberately
   excluded because a server must derive them from the connection rather than trust client input.
-- Actions are a discriminated allowlist. Version `0.3.0` supports only hostname, current-user,
+- Actions are a discriminated allowlist. The runtime supports only hostname, current-user,
   and operating-system discovery contracts; arbitrary command payloads cannot be represented.
 - Results distinguish structured success output from bounded, machine-readable failure details.
 - Tasks follow an explicit lifecycle. All models require offset-aware timestamps and normalize
@@ -169,7 +169,7 @@ management uses `grants issue` and `grants revoke`, backed by a separate validat
 under `cli/client.py`. Those commands call the running API rather than writing grant rows
 directly, preserving server-side authentication, lifecycle validation, and transactional audit.
 
-The development CLI also exposes read-only `agents list`, `tasks list`, `tasks show`,
+The CLI also exposes read-only `agents list`, `tasks list`, `tasks show`,
 `tasks result`, and `audit list` commands. They send GET requests through that client and validate
 responses against existing API/domain contracts. The CLI validates UUIDs, status/event enums,
 and pagination bounds before credential input or network requests. Each list command fetches

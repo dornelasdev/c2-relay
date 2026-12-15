@@ -7,6 +7,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
 ### Added
 
 - Added read-only operator CLI commands for agent inventory, task lists/details, stored results,
@@ -30,6 +32,12 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Report permanent agent enrollment and authentication rejections (`401`/`403`) with a
   credential-free CLI error and exit status 1. Saved identities and pending results are preserved.
+
+### Upgrade Notes
+
+- No database migration or dependency changes are required when upgrading from v0.3.0.
+- The CLI keeps one local server/operator context, not a collection of profiles. Existing
+  agent identities, enrollment grants, and tasks are unaffected by the upgrade.
 
 ## [0.3.0] - 2026-11-06
 
@@ -173,7 +181,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Added reproducible `uv` dependency management, strict Ruff and mypy checks, pytest coverage
   enforcement, packaging, CI, architecture documentation, and a local runbook.
 
-[Unreleased]: https://github.com/dornelasdev/c2-relay/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/dornelasdev/c2-relay/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/dornelasdev/c2-relay/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/dornelasdev/c2-relay/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/dornelasdev/c2-relay/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/dornelasdev/c2-relay/compare/v0.1.0...v0.2.0
