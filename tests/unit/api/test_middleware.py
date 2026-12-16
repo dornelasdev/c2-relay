@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from typing import cast
 from unittest.mock import patch
 
@@ -110,6 +111,36 @@ def test_authentication_failure_limit_blocks_then_expires() -> None:
     clock.advance(60)
     assert invoke(middleware, scope)[0]["status"] == 401
     assert downstream_calls == 3
+
+
+def test_authentication_warning_omits_synthetic_credential(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    canary = "synthetic-credential-canary-for-test-only"
+
+    async def unauthorized(scope: Scope, receive: Receive, send: Send) -> None:
+        del scope, receive
+        await send({"type": "http.response.start", "status": 401, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    middleware = AuthenticationFailureLimitMiddleware(
+        cast(ASGIApp, unauthorized), max_failures=2, window_seconds=60
+    )
+    scope = http_scope(
+        path="/api/v1/test-only",
+        headers=[(b"authorization", f"Bearer {canary}".encode("ascii"))],
+    )
+    logger_name = "c2_relay.api.middleware"
+
+    with caplog.at_level(logging.WARNING, logger=logger_name):
+        response = invoke(middleware, scope)
+
+    assert response[0]["status"] == 401
+    [warning] = [record for record in caplog.records if record.name == logger_name]
+    assert warning.levelno == logging.WARNING
+    assert warning.getMessage().startswith("authentication failed ")
+    assert canary not in repr(vars(warning))
+    assert canary not in caplog.text
 
 
 def test_authentication_failure_limit_is_bounded_and_uses_direct_peers() -> None:
