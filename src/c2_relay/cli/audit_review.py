@@ -8,15 +8,24 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
 
+from c2_relay.audit_comparison import (
+    AUDIT_REFERENCE_FIELDS,
+    AuditExportError,
+    PageCoverage,
+    parse_audit_export,
+)
 from c2_relay.models.audit import AuditEvent
 
 _MAX_BYTES = 2 * 1024 * 1024
-_REFERENCES = ("operator_id", "agent_id", "task_id", "enrollment_grant_id")
-_FIELDS = ("id", "event_type", "occurred_at", *_REFERENCES)
-
-
-class _InputError(Exception):
-    """A fixed message that can be shown without leaking file contents."""
+_PAGE_NOTES = {
+    PageCoverage.NO_METADATA: "No pagination metadata was supplied; completeness is unknown.",
+    PageCoverage.UNKNOWN_PAGE: (
+        "Pagination metadata is missing or inconsistent; completeness is unknown."
+    ),
+    PageCoverage.PARTIAL_PAGE: (
+        "Pagination metadata indicates the file may not contain all matching records."
+    ),
+}
 
 
 class _Parser(argparse.ArgumentParser):
@@ -41,62 +50,27 @@ def _load(path: Path) -> object:
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                raise _InputError("Audit input must be a regular file.")
+                raise AuditExportError("Audit input must be a regular file.")
             raw = stream.read(_MAX_BYTES + 1)
     except (OSError, ValueError):
-        raise _InputError("Could not read the audit file.") from None
+        raise AuditExportError("Could not read the audit file.") from None
     if len(raw) > _MAX_BYTES:
-        raise _InputError("Audit file exceeds the 2 MiB limit.")
+        raise AuditExportError("Audit file exceeds the 2 MiB limit.")
     try:
         return json.loads(
             raw.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant
         )
     except (ValueError, RecursionError):
-        raise _InputError("Audit file must be valid UTF-8 JSON with unique object keys.") from None
-
-
-def _records(payload: object) -> tuple[list[object], str | None]:
-    if isinstance(payload, list):
-        return payload, "No pagination metadata was supplied; completeness is unknown."
-    if not isinstance(payload, dict) or not isinstance(items := payload.get("items"), list):
-        raise _InputError("Expected an audit page with an items array or a JSON array of records.")
-    total, offset, limit = (payload.get(key) for key in ("total", "offset", "limit"))
-    if (
-        type(total) is not int
-        or type(offset) is not int
-        or type(limit) is not int
-        or total < 0
-        or offset < 0
-        or limit < 1
-        or len(items) > limit
-        or (items and offset + len(items) > total)
-    ):
-        return items, "Pagination metadata is missing or inconsistent; completeness is unknown."
-    if offset > 0 or len(items) < total:
-        return items, "Pagination metadata indicates the file may not contain all matching records."
-    return items, None
-
-
-def _event(record: object) -> AuditEvent:
-    if not isinstance(record, dict):
-        raise ValueError("invalid record")
-    values = {key: record[key] for key in _FIELDS if key in record}
-    if any(value is not None and not isinstance(value, str) for value in values.values()):
-        raise ValueError("expected string or null")
-    return AuditEvent.model_validate_json(json.dumps(values))
+        raise AuditExportError(
+            "Audit file must be valid UTF-8 JSON with unique object keys."
+        ) from None
 
 
 def _handoff(payload: object) -> str:
-    items, pagination_note = _records(payload)
-    timeline: list[tuple[int, AuditEvent]] = []
-    skipped: list[int] = []
-    for number, item in enumerate(items, start=1):
-        try:
-            event = _event(item)
-        except (ValueError, OverflowError):
-            skipped.append(number)
-        else:
-            timeline.append((number, event))
+    export = parse_audit_export(payload)
+    pagination_note = _PAGE_NOTES.get(export.coverage)
+    timeline = [(r.number, r.event) for r in export.records if r.event is not None]
+    skipped = [record.number for record in export.records if record.event is None]
 
     by_id: dict[str, list[tuple[int, AuditEvent]]] = {}
     for number, event in timeline:
@@ -106,7 +80,7 @@ def _handoff(payload: object) -> str:
         "",
         "## Observations",
         "",
-        f"- Reviewed {len(timeline)} of {len(items)} input records.",
+        f"- Reviewed {len(timeline)} of {len(export.records)} input records.",
     ]
     for event_id, sightings in sorted(by_id.items()):
         if len(sightings) < 2:
@@ -129,7 +103,7 @@ def _handoff(payload: object) -> str:
         ):
             refs = ", ".join(
                 f"`{field}={value}`"
-                for field in _REFERENCES
+                for field in AUDIT_REFERENCE_FIELDS
                 if (value := getattr(event, field)) is not None
             )
             timestamp = event.occurred_at.isoformat().replace("+00:00", "Z")
@@ -161,6 +135,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
     try:
         report = _handoff(_load(args.audit_file))
-    except _InputError as error:
+    except AuditExportError as error:
         parser.exit(1, f"{error}\n")
     print(report)
