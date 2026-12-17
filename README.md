@@ -97,6 +97,12 @@ page; use `--limit` and `--offset` for pagination. See the local runbook for fil
 Grant inventory shows lifecycle status and server evaluation time without returning enrollment
 tokens or their digests. It cannot recover a lost token.
 
+## Offline audit review
+
+`c2-relay-audit-review` reads an explicitly supplied saved audit JSON file and prints a Markdown
+handoff without contacting the server. See the [offline audit review guide](docs/offline-audit-review.md)
+for supported input and evidence limits.
+
 ## Upgrading to v0.4.0
 
 Back up the existing database and keep its matching agent identity files before upgrading.

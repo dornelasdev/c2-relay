@@ -7,6 +7,11 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Added an offline audit review command for saved JSON records. It prints a UTC timeline with
+  original record positions, flags repeated IDs, and separates observations from evidence limits.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added
