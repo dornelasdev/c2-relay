@@ -4,14 +4,19 @@ import argparse
 import json
 import os
 import stat
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
 
 from c2_relay.audit_comparison import (
     AUDIT_REFERENCE_FIELDS,
+    AuditComparison,
+    AuditExport,
     AuditExportError,
+    ComparisonKind,
     PageCoverage,
+    compare_audit_exports,
     parse_audit_export,
 )
 from c2_relay.models.audit import AuditEvent
@@ -25,6 +30,14 @@ _PAGE_NOTES = {
     PageCoverage.PARTIAL_PAGE: (
         "Pagination metadata indicates the file may not contain all matching records."
     ),
+}
+_COMPARISON_LABELS = {
+    ComparisonKind.ONLY_BEFORE: "Only observed before",
+    ComparisonKind.ONLY_AFTER: "Only observed after",
+    ComparisonKind.CHANGED: "Changed",
+    ComparisonKind.UNCHANGED: "Unchanged",
+    ComparisonKind.AMBIGUOUS: "Ambiguous (repeated ID)",
+    ComparisonKind.INSUFFICIENT: "Insufficient evidence",
 }
 
 
@@ -129,12 +142,67 @@ def _handoff(payload: object) -> str:
     return "\n".join(lines)
 
 
+def _read_comparison_side(path: Path, label: str) -> AuditExport:
+    try:
+        return parse_audit_export(_load(path))
+    except AuditExportError as error:
+        raise AuditExportError(f"{label} file: {error}") from None
+
+
+def _record_positions(positions: tuple[int, ...]) -> str:
+    return ", ".join(map(str, positions)) or "-"
+
+
+def _comparison_summary(comparison: AuditComparison) -> str:
+    counts = Counter(event.kind for event in comparison.events)
+    summary = "; ".join(f"{label}: {counts[kind]}" for kind, label in _COMPARISON_LABELS.items())
+    lines = ["Offline audit comparison", summary]
+    for label, coverage, unidentified in (
+        ("Before", comparison.before_coverage, comparison.unidentified_before),
+        ("After", comparison.after_coverage, comparison.unidentified_after),
+    ):
+        if (note := _PAGE_NOTES.get(coverage)) is not None:
+            lines.append(f"{label}: {note}")
+        if unidentified:
+            lines.append(
+                f"{label} records without usable event IDs: {_record_positions(unidentified)}."
+            )
+
+    for event in comparison.events:
+        if event.kind is ComparisonKind.UNCHANGED:
+            continue
+        line = (
+            f"{_COMPARISON_LABELS[event.kind]}: {event.event_id} | "
+            f"before records: {_record_positions(event.before)} | "
+            f"after records: {_record_positions(event.after)}"
+        )
+        if event.changed_fields:
+            line += f" | fields: {', '.join(event.changed_fields)}"
+        lines.append(line)
+    lines.append(
+        "Observations are limited to these exports. Missing records are not proof of "
+        "deletion or tampering."
+    )
+    return "\n".join(lines)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = _Parser(prog="c2-relay-audit-review", description=__doc__)
     parser.add_argument("audit_file", type=Path, help="saved UTF-8 audit JSON file")
+    parser.add_argument(
+        "--compare",
+        metavar="AFTER",
+        type=Path,
+        help="treat audit_file as before and compare it with a second saved JSON file",
+    )
     args = parser.parse_args(argv)
     try:
-        report = _handoff(_load(args.audit_file))
+        if args.compare is None:
+            report = _handoff(_load(args.audit_file))
+        else:
+            before = _read_comparison_side(args.audit_file, "Before")
+            after = _read_comparison_side(args.compare, "After")
+            report = _comparison_summary(compare_audit_exports(before, after))
     except AuditExportError as error:
         parser.exit(1, f"{error}\n")
     print(report)

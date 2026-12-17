@@ -26,3 +26,11 @@ section to note skipped records, incomplete pages, or missing pagination metadat
 page may come from a filtered or incomplete export. Missing records do not prove an event did
 not occur, and this timeline is not tamper evidence. Verify provenance and corroborate significant
 findings independently before sharing. The report still contains event and entity identifiers.
+
+## Compare Two Saved Exports
+
+`uv run c2-relay-audit-review ./before.json --compare ./after.json` prints a plain-text
+comparison. It counts unchanged IDs and lists differences or unresolved IDs with original
+record numbers from each file. Changed rows name the reviewed fields, not their values.
+Repeated IDs are ambiguous; incomplete input can prevent a one-sided observation. A
+record observed in only one export is not proof of deletion or tampering.

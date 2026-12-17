@@ -183,7 +183,9 @@ def test_cli_help_and_usage_do_not_echo_untrusted_arguments(
     with pytest.raises(SystemExit) as help_exit:
         main(["--help"])
     assert help_exit.value.code == 0
-    assert "saved UTF-8 audit JSON file" in capsys.readouterr().out
+    help_text = capsys.readouterr().out
+    assert "saved UTF-8 audit JSON file" in help_text
+    assert "--compare AFTER" in help_text
 
     with pytest.raises(SystemExit) as usage_exit:
         main(["audit.json", _CANARY + _INJECTION])
@@ -191,3 +193,109 @@ def test_cli_help_and_usage_do_not_echo_untrusted_arguments(
     output = capsys.readouterr()
     assert output.err == "Expected one local audit JSON file. See --help.\n"
     assert output.out == ""
+
+
+def audit_page(*items: object) -> dict[str, object]:
+    return {"items": list(items), "total": len(items), "offset": 0, "limit": 50}
+
+
+def compare_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], before: object, after: object
+) -> str:
+    sources = (tmp_path / f"before-{_CANARY}.json", tmp_path / f"after-{_CANARY}.json")
+    originals = (json.dumps(before), json.dumps(after))
+    for path, content in zip(sources, originals, strict=True):
+        path.write_text(content, encoding="utf-8")
+    main([str(sources[0]), "--compare", str(sources[1])])
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert tuple(path.read_text(encoding="utf-8") for path in sources) == originals
+    return output.out
+
+
+def test_comparison_summary_is_deterministic_and_uses_original_record_positions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = audit_page(event(4), event(3), event(2), event(5), event(5))
+    after = audit_page(
+        event(3, "2026-12-17T02:01:00Z") | {"message": _INJECTION, "credential": _CANARY},
+        event(1),
+        event(2),
+        event(5),
+    )
+    output = compare_files(tmp_path, capsys, before, after)
+    assert output == compare_files(tmp_path, capsys, before, after)
+    assert output.splitlines() == [
+        "Offline audit comparison",
+        "Only observed before: 1; Only observed after: 1; Changed: 1; Unchanged: 1; "
+        "Ambiguous (repeated ID): 1; Insufficient evidence: 0",
+        f"Only observed after: {UUID(int=1)} | before records: - | after records: 2",
+        f"Changed: {UUID(int=3)} | before records: 2 | after records: 1 | fields: occurred_at",
+        f"Only observed before: {UUID(int=4)} | before records: 1 | after records: -",
+        f"Ambiguous (repeated ID): {UUID(int=5)} | before records: 4, 5 | after records: 4",
+        "Observations are limited to these exports. Missing records are not proof of "
+        "deletion or tampering.",
+    ]
+    for rejected in (_CANARY, "\x1b", "\x07", "\u202e", "[link]", "<script>", "02:01:00"):
+        assert rejected not in output
+
+
+def test_comparison_summary_surfaces_incomplete_evidence_without_pairing_bad_rows(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = [event(1), {"id": _CANARY, "message": _INJECTION}, event(2)]
+    after = audit_page(event(1) | {"occurred_at": _INJECTION}, event(2), event(2)) | {"total": 5}
+    output = compare_files(tmp_path, capsys, before, after)
+    assert "Only observed before: 0; Only observed after: 0; Changed: 0" in output
+    assert "Before: No pagination metadata was supplied" in output
+    assert "After: Pagination metadata indicates the file may not contain all" in output
+    assert "Before records without usable event IDs: 2." in output
+    assert f"Insufficient evidence: {UUID(int=1)} | before records: 1 | after records: 1" in output
+    assert (
+        f"Ambiguous (repeated ID): {UUID(int=2)} | before records: 3 | after records: 2, 3"
+        in output
+    )
+    assert _CANARY not in output
+    assert "\x1b" not in output
+
+
+@pytest.mark.parametrize(
+    ("side", "contents", "message"),
+    [
+        ("Before", b'{"token": "' + _CANARY.encode() + b'"', "valid UTF-8 JSON"),
+        ("After", json.dumps({"items": _CANARY}).encode(), "Expected an audit page"),
+        ("After", None, "Could not read the audit file"),
+    ],
+)
+def test_comparison_file_errors_name_only_the_side(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    side: str,
+    contents: bytes | None,
+    message: str,
+) -> None:
+    paths = (tmp_path / f"before-{_CANARY}.json", tmp_path / f"after-{_CANARY}.json")
+    bad = 0 if side == "Before" else 1
+    paths[1 - bad].write_text("[]", encoding="utf-8")
+    if contents is not None:
+        paths[bad].write_bytes(contents)
+    with pytest.raises(SystemExit) as exc:
+        main([str(paths[0]), "--compare", str(paths[1])])
+    output = capsys.readouterr()
+    assert exc.value.code == 1
+    assert output.out == ""
+    assert output.err.startswith(f"{side} file:")
+    assert message in output.err
+    assert _CANARY not in output.err
+
+
+@pytest.mark.parametrize("arguments", [["--compare", "after.json"], ["before.json", "--compare"]])
+def test_comparison_requires_two_explicit_files(
+    capsys: pytest.CaptureFixture[str], arguments: list[str]
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(arguments)
+    assert exc.value.code == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "See --help" in output.err
