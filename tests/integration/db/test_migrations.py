@@ -1,5 +1,8 @@
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from textwrap import dedent
 from uuid import uuid4
 
 import pytest
@@ -12,6 +15,31 @@ from sqlalchemy.pool import NullPool
 from c2_relay.db.repositories import TaskRepository
 from c2_relay.models.common import AgentId, TaskId
 from c2_relay.models.tasks import TaskStatus
+
+
+def test_migration_logging_preserves_an_existing_application_logger() -> None:
+    probe = dedent(
+        """\
+        import logging
+
+        from alembic import command
+        from alembic.config import Config
+
+        logger = logging.getLogger("c2_relay.api.middleware")
+        config = Config("alembic.ini")
+        config.attributes["database_url"] = "sqlite+pysqlite:///:memory:"
+        command.current(config)
+        logger.warning("synthetic application warning after migration logging setup")
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=10,
+    )
+    assert "synthetic application warning after migration logging setup" in result.stderr
 
 
 def test_migrations_upgrade_and_downgrade(tmp_path: Path) -> None:
