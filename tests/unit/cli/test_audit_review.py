@@ -186,6 +186,7 @@ def test_cli_help_and_usage_do_not_echo_untrusted_arguments(
     help_text = capsys.readouterr().out
     assert "saved UTF-8 audit JSON file" in help_text
     assert "--compare AFTER" in help_text
+    assert "--markdown" in help_text
 
     with pytest.raises(SystemExit) as usage_exit:
         main(["audit.json", _CANARY + _INJECTION])
@@ -200,13 +201,21 @@ def audit_page(*items: object) -> dict[str, object]:
 
 
 def compare_files(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], before: object, after: object
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    before: object,
+    after: object,
+    *,
+    markdown: bool = False,
 ) -> str:
     sources = (tmp_path / f"before-{_CANARY}.json", tmp_path / f"after-{_CANARY}.json")
     originals = (json.dumps(before), json.dumps(after))
     for path, content in zip(sources, originals, strict=True):
         path.write_text(content, encoding="utf-8")
-    main([str(sources[0]), "--compare", str(sources[1])])
+    arguments = [str(sources[0]), "--compare", str(sources[1])]
+    if markdown:
+        arguments.append("--markdown")
+    main(arguments)
     output = capsys.readouterr()
     assert output.err == ""
     assert tuple(path.read_text(encoding="utf-8") for path in sources) == originals
@@ -299,3 +308,76 @@ def test_comparison_requires_two_explicit_files(
     output = capsys.readouterr()
     assert output.out == ""
     assert "See --help" in output.err
+
+
+def test_comparison_markdown_separates_findings_without_leaking_input(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = audit_page(event(4), event(3), event(2), event(5), event(5), event(6))
+    after = audit_page(
+        event(3, "2026-12-17T02:01:00Z")
+        | {"agent_id": str(UUID(int=101)), "message": _INJECTION, "credential": _CANARY},
+        event(1),
+        event(2),
+        event(5),
+        event(6) | {"occurred_at": _INJECTION},
+    )
+    report = compare_files(tmp_path, capsys, before, after, markdown=True)
+    assert report == compare_files(tmp_path, capsys, before, after, markdown=True)
+    assert report.startswith("# Offline audit comparison handoff\n")
+    assert "one-based positions in the original exports" in report
+    observations, remainder = report.split("## Observations\n\n")[1].split("## Ambiguities\n\n")
+    ambiguities, gaps = remainder.split("## Evidence Gaps\n\n")
+    assert observations.splitlines() == [
+        "- Unchanged on reviewed fields: 1.",
+        "- **Only observed after**: before records: -; after records: 2.",
+        "- **Changed**: before records: 2; after records: 1. "
+        "Changed fields: `occurred_at`, `agent_id`.",
+        "- **Only observed before**: before records: 1; after records: -.",
+        "",
+    ]
+    assert "- **Ambiguous (repeated ID)**: before records: 4, 5; after records: 4." in ambiguities
+    assert "- **Insufficient evidence**: before records: 6; after records: 5." in gaps
+    assert "not proof of deletion or tampering" in gaps
+    for rejected in (
+        _CANARY,
+        "before-",
+        "after-",
+        "02:01:00",
+        str(UUID(int=3)),
+        str(UUID(int=101)),
+        "agent.enrolled",
+        "\x1b",
+        "\x07",
+        "\u202e",
+        "[link]",
+        "<script>",
+    ):
+        assert rejected not in report
+
+
+def test_comparison_markdown_calls_out_coverage_and_unidentified_records(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = [event(1), {"id": _CANARY, "message": _INJECTION}]
+    after = audit_page(event(1), event(2)) | {"total": 5}
+    report = compare_files(tmp_path, capsys, before, after, markdown=True)
+    overview, gaps = report.split("## Evidence Gaps\n\n")
+    assert "No changed or one-sided observations" in overview
+    assert "No repeated usable event IDs flagged" in overview
+    assert "**Before**: No pagination metadata was supplied" in gaps
+    assert "**Before** records without usable event IDs: 2." in gaps
+    assert "**After**: Pagination metadata indicates the file may not contain all" in gaps
+    assert "**Insufficient evidence**: before records: -; after records: 2." in gaps
+    assert _CANARY not in report
+
+
+def test_markdown_switch_without_comparison_is_a_usage_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main([f"{_CANARY}.json", "--markdown"])
+    output = capsys.readouterr()
+    assert exc.value.code == 2
+    assert output.out == ""
+    assert output.err == "--markdown requires --compare AFTER. See --help.\n"

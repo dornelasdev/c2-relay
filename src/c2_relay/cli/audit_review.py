@@ -186,6 +186,68 @@ def _comparison_summary(comparison: AuditComparison) -> str:
     return "\n".join(lines)
 
 
+def _comparison_handoff(comparison: AuditComparison) -> str:
+    observations: list[str] = []
+    ambiguities: list[str] = []
+    gaps: list[str] = []
+    unchanged = 0
+    for event in comparison.events:
+        if event.kind is ComparisonKind.UNCHANGED:
+            unchanged += 1
+            continue
+        # Source positions are enough to locate each finding without copying identifiers.
+        line = (
+            f"- **{_COMPARISON_LABELS[event.kind]}**: "
+            f"before records: {_record_positions(event.before)}; "
+            f"after records: {_record_positions(event.after)}."
+        )
+        if event.changed_fields:
+            fields = ", ".join(f"`{field}`" for field in event.changed_fields)
+            line += f" Changed fields: {fields}."
+        if event.kind is ComparisonKind.AMBIGUOUS:
+            ambiguities.append(line)
+        elif event.kind is ComparisonKind.INSUFFICIENT:
+            gaps.append(line)
+        else:
+            observations.append(line)
+
+    for label, coverage, unidentified in (
+        ("Before", comparison.before_coverage, comparison.unidentified_before),
+        ("After", comparison.after_coverage, comparison.unidentified_after),
+    ):
+        if (note := _PAGE_NOTES.get(coverage)) is not None:
+            gaps.append(f"- **{label}**: {note}")
+        if unidentified:
+            gaps.append(
+                f"- **{label}** records without usable event IDs: "
+                f"{_record_positions(unidentified)}."
+            )
+
+    lines = [
+        "# Offline audit comparison handoff",
+        "",
+        "Record numbers are one-based positions in the original exports.",
+        "A dash means no identified record on that side in the supplied data.",
+        "",
+        "## Observations",
+        "",
+        f"- Unchanged on reviewed fields: {unchanged}.",
+        *(observations or ["- No changed or one-sided observations."]),
+        "",
+        "## Ambiguities",
+        "",
+        *(ambiguities or ["- No repeated usable event IDs flagged."]),
+        "",
+        "## Evidence Gaps",
+        "",
+        *gaps,
+        "- Observations apply only to the supplied exports. Origin, integrity, and completeness "
+        "are unverified.",
+        "- Presence in only one export is not proof of deletion or tampering.",
+    ]
+    return "\n".join(lines)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = _Parser(prog="c2-relay-audit-review", description=__doc__)
     parser.add_argument("audit_file", type=Path, help="saved UTF-8 audit JSON file")
@@ -195,14 +257,21 @@ def main(argv: Sequence[str] | None = None) -> None:
         type=Path,
         help="treat audit_file as before and compare it with a second saved JSON file",
     )
+    parser.add_argument(
+        "--markdown", action="store_true", help="print a Markdown handoff (requires --compare)"
+    )
     args = parser.parse_args(argv)
+    if args.markdown and args.compare is None:
+        parser.exit(2, "--markdown requires --compare AFTER. See --help.\n")
     try:
         if args.compare is None:
             report = _handoff(_load(args.audit_file))
         else:
             before = _read_comparison_side(args.audit_file, "Before")
             after = _read_comparison_side(args.compare, "After")
-            report = _comparison_summary(compare_audit_exports(before, after))
+            comparison = compare_audit_exports(before, after)
+            render = _comparison_handoff if args.markdown else _comparison_summary
+            report = render(comparison)
     except AuditExportError as error:
         parser.exit(1, f"{error}\n")
     print(report)

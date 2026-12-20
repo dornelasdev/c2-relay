@@ -34,3 +34,15 @@ comparison. It counts unchanged IDs and lists differences or unresolved IDs with
 record numbers from each file. Changed rows name the reviewed fields, not their values.
 Repeated IDs are ambiguous; incomplete input can prevent a one-sided observation. A
 record observed in only one export is not proof of deletion or tampering.
+
+### Markdown Handoff
+
+```bash
+uv run c2-relay-audit-review ./before.json --compare ./after.json --markdown
+```
+
+The handoff goes to standard output. It separates observations, repeated-ID ambiguities, and
+evidence gaps, citing one-based record positions in each original export. A dash means no
+identified record on that side in the supplied data, not proof of absence. The handoff includes
+changed field names but omits their values, event IDs, filenames, and raw records. Without
+`--markdown`, comparison stays plain text; the single-file handoff is unchanged.
