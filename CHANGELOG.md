@@ -7,10 +7,28 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
 ### Added
 
 - Added an offline audit review command for saved JSON records. It prints a UTC timeline with
   original record positions, flags repeated IDs, and separates observations from evidence limits.
+- Added comparison of two saved audit exports in text or Markdown. Reports count unchanged IDs
+  and identify changed and one-sided observations by original record position. Repeated IDs are
+  ambiguous; malformed or incomplete input is marked as insufficient evidence. Comparison
+  Markdown omits raw field values and event IDs.
+- Added a synthetic-credential regression for authentication warning logs.
+
+### Fixed
+
+- Preserve existing application loggers when Alembic configures logging, so migration setup does
+  not suppress subsequent security warnings in the same process.
+
+### Upgrade Notes
+
+- No database migration or dependency changes are required when upgrading from v0.4.0.
+- The audit review command reads only explicitly supplied saved files. Its comparison is not
+  tamper evidence; a one-sided observation does not establish deletion or absence.
 
 ## [0.4.0] - 2026-12-15
 
@@ -186,7 +204,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Added reproducible `uv` dependency management, strict Ruff and mypy checks, pytest coverage
   enforcement, packaging, CI, architecture documentation, and a local runbook.
 
-[Unreleased]: https://github.com/dornelasdev/c2-relay/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/dornelasdev/c2-relay/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/dornelasdev/c2-relay/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/dornelasdev/c2-relay/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/dornelasdev/c2-relay/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/dornelasdev/c2-relay/compare/v0.2.0...v0.2.1

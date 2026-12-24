@@ -99,15 +99,16 @@ tokens or their digests. It cannot recover a lost token.
 
 ## Offline audit review
 
-`c2-relay-audit-review` reads an explicitly supplied saved audit JSON file and prints a Markdown
-handoff without contacting the server. See the [offline audit review guide](docs/offline-audit-review.md)
-for supported input and evidence limits.
+`c2-relay-audit-review` reads explicitly supplied saved audit JSON files without contacting the
+server. It supports a single-file Markdown handoff and a two-file comparison in text or Markdown.
+See the [offline audit review guide](docs/offline-audit-review.md) for supported input and
+evidence limits.
 
-## Upgrading to v0.4.0
+## Upgrading to v0.5.0
 
 Back up the existing database and keep its matching agent identity files before upgrading.
 Synchronize the environment with `uv sync --locked --dev`. There is no new migration from
-v0.3.0; a database already at `20261002_0010` is current.
+v0.4.0; a database already at `20261002_0010` is current.
 
 For an older database, apply migrations using the same database configuration as the server:
 
@@ -120,7 +121,7 @@ enrollment grants by default; a configured bootstrap token alone does not enable
 
 ## Platform support
 
-Version `0.4.0` supports Linux and macOS. Host-information actions use cross-platform Python
+Version `0.5.0` supports Linux and macOS. Host-information actions use cross-platform Python
 APIs, but local credential protection currently relies on POSIX `0600` file permissions.
 
 Windows is not considered securely supported yet. Equivalent Windows support requires native

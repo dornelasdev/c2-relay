@@ -1,6 +1,6 @@
 # Local verification runbook
 
-This runbook covers the v0.4.0 workflow on an authorized local machine.
+This runbook covers the v0.4.0 and v0.5.0 workflow on an authorized local machine.
 
 ## Prepare
 
