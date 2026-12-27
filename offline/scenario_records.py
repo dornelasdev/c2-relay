@@ -151,6 +151,7 @@ def step_timeline(scenario: Scenario, record_id: str | None = None) -> None:
     print("Mode: Manual display only; no timing or actions are replayed.")
     if record_id is not None:
         print(f"Exact ID filter: {record_id} ({len(records)} of {len(scenario.records)} records)")
+        print("Filter scope: Other supplied fictional rows are hidden, not absent.")
     first = scenario.records[0].timestamp
     for record in records:
         while True:

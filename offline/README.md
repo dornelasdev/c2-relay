@@ -34,6 +34,22 @@ ID filter changes only which row is displayed; timestamps and elapsed times stil
 original sample. This view does not wait for recorded intervals, perform actions, or infer what
 happened between observations.
 
+## Static Sample Walkthrough
+
+From the repository root, run these against the committed fictional sample:
+
+```bash
+python3 offline/scenario_records.py offline/fictional-observations.json
+python3 offline/scenario_records.py offline/fictional-observations.json --timeline
+python3 offline/scenario_records.py offline/fictional-observations.json --step --record-id obs-002
+```
+
+The first command prints `Validated fictional scenario v1: 3 records`. The second prints three
+fictional rows in `obs-001`, `obs-002`, `obs-003` order, at `+00:00:00`, `+00:15:00`, and
+`+00:30:00`. For the third command, press Enter once. It displays only `obs-002` at
+`2026-01-01T09:15:00Z` with the original `+00:15:00` elapsed time, then ends. Enter `q` before
+displaying a row to stop without showing it. The view does not fill unobserved intervals.
+
 The v1 JSON shape has a `schema_version`, `scenario_id`, and nonempty `records` array. Each record
 has a unique `obs-NNN` ID, a UTC `YYYY-MM-DDTHH:MM:SSZ` timestamp, an observation, and an analyst
 note. Records must be in timestamp/ID order. Unknown or missing fields, duplicate JSON keys or

@@ -135,9 +135,42 @@ class ScenarioRecordsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout.count(" | obs-"), 1)
         self.assertIn("Exact ID filter: obs-002 (1 of 3 records)", result.stdout)
+        self.assertIn("Other supplied fictional rows are hidden, not absent", result.stdout)
         self.assertIn("[FICTIONAL] +00:15:00 | 2026-01-01T09:15:00Z | obs-002", result.stdout)
         self.assertNotIn(" | obs-001", result.stdout)
         self.assertNotIn(" | obs-003", result.stdout)
+
+    def test_timeline_and_filtered_step_match_across_day_boundary(self) -> None:
+        data = copy.deepcopy(self.data)
+        data["records"][1]["timestamp"] = "2026-01-02T09:15:00Z"
+        data["records"][2]["timestamp"] = "2026-01-02T09:30:00Z"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scenario.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            timeline = subprocess.run(
+                [sys.executable, str(SCRIPT), str(path), "--timeline"],
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            stepped = subprocess.run(
+                [sys.executable, str(SCRIPT), str(path), "--step", "--record-id", "obs-002"],
+                input="\n",
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        row = "[FICTIONAL] +24:15:00 | 2026-01-02T09:15:00Z | obs-002"
+        self.assertEqual(timeline.returncode, 0)
+        self.assertEqual(stepped.returncode, 0)
+        self.assertIn(row, timeline.stdout)
+        self.assertIn(row, stepped.stdout)
+        self.assertIn('Observation: "A fictional inventory sheet was reviewed."', timeline.stdout)
+        self.assertIn('Observation: "A fictional inventory sheet was reviewed."', stepped.stdout)
+        self.assertNotIn(" | obs-001", stepped.stdout)
+        self.assertNotIn(" | obs-003", stepped.stdout)
 
     def test_step_rejects_bad_filter_without_rendering(self) -> None:
         cases = (
