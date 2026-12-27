@@ -1,0 +1,18 @@
+# Fictional Scenario Records
+
+This standalone example is a fixed, fictional input for later offline timeline work. It is not
+an export from Relay or a record of real activity. The reader uses only the Python standard
+library and does not import the installed package, contact services, or perform scenario actions.
+
+From the repository root, validate the example with:
+
+```bash
+python3 offline/scenario_records.py offline/fictional-observations.json
+```
+
+The v1 JSON shape has a `schema_version`, `scenario_id`, and nonempty `records` array. Each record
+has a unique `obs-NNN` ID, a UTC `YYYY-MM-DDTHH:MM:SSZ` timestamp, an observation, and an analyst
+note. Records must be in timestamp/ID order. Unknown or missing fields, duplicate JSON keys or
+IDs, invalid timestamps, and files over 256 KiB are rejected. The command prints only a validation
+summary, not record text. These annotations are context, not evidence of anything beyond this
+fictional sample.

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "scenario_id": "fictional-office-observations",
+  "records": [
+    {
+      "record_id": "obs-001",
+      "timestamp": "2026-01-01T09:00:00Z",
+      "observation": "The imaginary reading room opened for the day.",
+      "analyst_note": "Routine opening is context, not a finding."
+    },
+    {
+      "record_id": "obs-002",
+      "timestamp": "2026-01-01T09:15:00Z",
+      "observation": "A fictional inventory sheet was reviewed.",
+      "analyst_note": "The record does not establish who reviewed the sheet."
+    },
+    {
+      "record_id": "obs-003",
+      "timestamp": "2026-01-01T09:30:00Z",
+      "observation": "The imaginary reading room remained quiet.",
+      "analyst_note": "No further activity is described in this small sample."
+    }
+  ]
+}
