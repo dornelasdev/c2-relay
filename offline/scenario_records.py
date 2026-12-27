@@ -110,15 +110,46 @@ def read_scenario(path: Path) -> Scenario:
     return parse_scenario(raw)
 
 
+def render_timeline(scenario: Scenario) -> str:
+    """Render validated records as a static, terminal-safe fictional timeline."""
+    first = scenario.records[0].timestamp
+    lines = [
+        "FICTIONAL OFFLINE TIMELINE (schema v1)",
+        f"Scenario: {json.dumps(scenario.scenario_id, ensure_ascii=True)}",
+        "Scope: Only supplied fictional records are shown; no live data is read.",
+        "Unknowns: Intervals before, between, and after records are unobserved. "
+        "No activity or absence is inferred.",
+        "",
+    ]
+    for record in scenario.records:
+        elapsed = int((record.timestamp - first).total_seconds())
+        hours, remainder = divmod(elapsed, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        timestamp = record.timestamp.isoformat(timespec="seconds").replace("+00:00", "Z")
+        lines.extend(
+            [
+                f"[FICTIONAL] +{hours:02}:{minutes:02}:{seconds:02} | "
+                f"{timestamp} | {record.record_id}",
+                f"  Observation: {json.dumps(record.observation, ensure_ascii=True)}",
+                f"  Analyst note: {json.dumps(record.analyst_note, ensure_ascii=True)}",
+            ]
+        )
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path, help="saved fictional scenario JSON file")
+    parser.add_argument("--timeline", action="store_true", help="show a static fictional timeline")
     args = parser.parse_args(argv)
     try:
         scenario = read_scenario(args.file)
     except ScenarioError as exc:
         parser.exit(2, f"scenario validation failed: {exc}\n")
-    print(f"Validated fictional scenario v{SCHEMA_VERSION}: {len(scenario.records)} records")
+    if args.timeline:
+        print(render_timeline(scenario))
+    else:
+        print(f"Validated fictional scenario v{SCHEMA_VERSION}: {len(scenario.records)} records")
     return 0
 
 

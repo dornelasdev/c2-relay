@@ -38,6 +38,72 @@ class ScenarioRecordsTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertNotIn("reading room", result.stdout)
 
+    def test_timeline_entry_point_is_ordered_and_explicit_about_unknowns(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), str(EXAMPLE), "--timeline"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
+        self.assertIn("FICTIONAL OFFLINE TIMELINE", result.stdout)
+        self.assertIn("Only supplied fictional records", result.stdout)
+        self.assertIn("Intervals before, between, and after records are unobserved", result.stdout)
+        self.assertIn("No activity or absence is inferred", result.stdout)
+        self.assertEqual(result.stdout.count("[FICTIONAL]"), 3)
+        self.assertLess(result.stdout.index("obs-001"), result.stdout.index("obs-002"))
+        self.assertLess(result.stdout.index("obs-002"), result.stdout.index("obs-003"))
+        self.assertIn("[FICTIONAL] +00:00:00 | 2026-01-01T09:00:00Z | obs-001", result.stdout)
+        self.assertIn("[FICTIONAL] +00:15:00 | 2026-01-01T09:15:00Z | obs-002", result.stdout)
+        self.assertIn("[FICTIONAL] +00:30:00 | 2026-01-01T09:30:00Z | obs-003", result.stdout)
+        self.assertIn('Observation: "A fictional inventory sheet was reviewed."', result.stdout)
+        self.assertIn(
+            'Analyst note: "The record does not establish who reviewed the sheet."', result.stdout
+        )
+
+    def test_timeline_escapes_display_controls(self) -> None:
+        data = copy.deepcopy(self.data)
+        data["scenario_id"] = "fictional\x1b[2Jscope"
+        data["records"][0]["observation"] = "Quiet\nroom\x1b[31m"
+        data["records"][0]["analyst_note"] = "unknown\u202econtext"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scenario.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(path), "--timeline"],
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
+        self.assertNotIn("\x1b", result.stdout)
+        self.assertNotIn("\u202e", result.stdout)
+        self.assertNotIn("Quiet\nroom", result.stdout)
+        self.assertIn(r"Quiet\nroom\u001b[31m", result.stdout)
+        self.assertIn(r"unknown\u202econtext", result.stdout)
+
+    def test_invalid_timeline_input_does_not_render_partial_records(self) -> None:
+        data = copy.deepcopy(self.data)
+        data["records"][1]["timestamp"] = "invalid"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scenario.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(path), "--timeline"],
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("invalid timestamp in record 2", result.stderr)
+        self.assertNotIn("reading room", result.stderr)
+
     def test_missing_and_unknown_fields(self) -> None:
         for field in ("schema_version", "scenario_id", "records"):
             data = copy.deepcopy(self.data)

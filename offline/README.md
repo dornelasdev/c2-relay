@@ -10,9 +10,20 @@ From the repository root, validate the example with:
 python3 offline/scenario_records.py offline/fictional-observations.json
 ```
 
+Show its static timeline with:
+
+```bash
+python3 offline/scenario_records.py offline/fictional-observations.json --timeline
+```
+
+Each timeline row is labeled **FICTIONAL** and shows its UTC timestamp, elapsed time since the
+first record, record ID, observation, and existing analyst note. Scope and unobserved intervals
+are stated explicitly. Text is escaped for terminal display; the view does not imply that anything
+happened outside these invented records. The default invocation above still prints only a
+validation summary.
+
 The v1 JSON shape has a `schema_version`, `scenario_id`, and nonempty `records` array. Each record
 has a unique `obs-NNN` ID, a UTC `YYYY-MM-DDTHH:MM:SSZ` timestamp, an observation, and an analyst
 note. Records must be in timestamp/ID order. Unknown or missing fields, duplicate JSON keys or
-IDs, invalid timestamps, and files over 256 KiB are rejected. The command prints only a validation
-summary, not record text. These annotations are context, not evidence of anything beyond this
-fictional sample.
+IDs, invalid timestamps, and files over 256 KiB are rejected. These annotations are context, not
+evidence of anything beyond this fictional sample.
