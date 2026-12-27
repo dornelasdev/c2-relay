@@ -86,6 +86,111 @@ class ScenarioRecordsTests(unittest.TestCase):
         self.assertIn(r"Quiet\nroom\u001b[31m", result.stdout)
         self.assertIn(r"unknown\u202econtext", result.stdout)
 
+    def test_step_advances_only_after_input(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), str(EXAMPLE), "--step"],
+            input="\n\n\n",
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
+        self.assertIn("Manual display only", result.stdout)
+        self.assertEqual(result.stdout.count(" | obs-"), 3)
+        self.assertIn("End of supplied fictional records.", result.stdout)
+        self.assertLess(result.stdout.index("obs-001"), result.stdout.index("obs-003"))
+
+    def test_step_quit_eof_and_invalid_answer(self) -> None:
+        cases = (
+            ("q\n", 0, "Stopped fictional step view."),
+            ("\nq\n", 1, "Stopped fictional step view."),
+            ("", 0, "Stopped fictional step view (end of input)."),
+            ("x\n\n", 1, "Use Enter for next or q to quit."),
+        )
+        for answer, count, message in cases:
+            with self.subTest(answer=answer):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), str(EXAMPLE), "--step"],
+                    input=answer,
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(result.stdout.count(" | obs-"), count)
+                self.assertIn(message, result.stdout)
+
+    def test_step_exact_id_preserves_original_elapsed_time(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), str(EXAMPLE), "--step", "--record-id", "obs-002"],
+            input="\n",
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.count(" | obs-"), 1)
+        self.assertIn("Exact ID filter: obs-002 (1 of 3 records)", result.stdout)
+        self.assertIn("[FICTIONAL] +00:15:00 | 2026-01-01T09:15:00Z | obs-002", result.stdout)
+        self.assertNotIn(" | obs-001", result.stdout)
+        self.assertNotIn(" | obs-003", result.stdout)
+
+    def test_step_rejects_bad_filter_without_rendering(self) -> None:
+        cases = (
+            (["--record-id", "obs-001"], "requires --step"),
+            (["--step", "--record-id", "obs-999"], "record ID not found"),
+            (["--step", "--record-id", "obs-001\x1b[2J"], "invalid record ID filter"),
+        )
+        for options, message in cases:
+            with self.subTest(options=options):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), str(EXAMPLE), *options],
+                    input="\n",
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("\x1b", result.stderr)
+
+    def test_step_escapes_display_controls_and_rejects_invalid_input(self) -> None:
+        data = copy.deepcopy(self.data)
+        data["records"][0]["observation"] = "fictional\x1b[31m\nobservation"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scenario.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            shown = subprocess.run(
+                [sys.executable, str(SCRIPT), str(path), "--step"],
+                input="\nq\n",
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            data["records"][1]["timestamp"] = "invalid"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            rejected = subprocess.run(
+                [sys.executable, str(SCRIPT), str(path), "--step"],
+                input="\n",
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(shown.returncode, 0)
+        self.assertIn(r"fictional\u001b[31m\nobservation", shown.stdout)
+        self.assertNotIn("\x1b", shown.stdout)
+        self.assertEqual(rejected.returncode, 2)
+        self.assertEqual(rejected.stdout, "")
+        self.assertIn("invalid timestamp in record 2", rejected.stderr)
+
     def test_invalid_timeline_input_does_not_render_partial_records(self) -> None:
         data = copy.deepcopy(self.data)
         data["records"][1]["timestamp"] = "invalid"

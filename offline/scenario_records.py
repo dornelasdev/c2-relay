@@ -110,10 +110,8 @@ def read_scenario(path: Path) -> Scenario:
     return parse_scenario(raw)
 
 
-def render_timeline(scenario: Scenario) -> str:
-    """Render validated records as a static, terminal-safe fictional timeline."""
-    first = scenario.records[0].timestamp
-    lines = [
+def _timeline_header(scenario: Scenario) -> list[str]:
+    return [
         "FICTIONAL OFFLINE TIMELINE (schema v1)",
         f"Scenario: {json.dumps(scenario.scenario_id, ensure_ascii=True)}",
         "Scope: Only supplied fictional records are shown; no live data is read.",
@@ -121,33 +119,81 @@ def render_timeline(scenario: Scenario) -> str:
         "No activity or absence is inferred.",
         "",
     ]
+
+
+def _timeline_row(record: Record, first: datetime) -> list[str]:
+    elapsed = int((record.timestamp - first).total_seconds())
+    hours, remainder = divmod(elapsed, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    timestamp = record.timestamp.isoformat(timespec="seconds").replace("+00:00", "Z")
+    return [
+        f"[FICTIONAL] +{hours:02}:{minutes:02}:{seconds:02} | {timestamp} | {record.record_id}",
+        f"  Observation: {json.dumps(record.observation, ensure_ascii=True)}",
+        f"  Analyst note: {json.dumps(record.analyst_note, ensure_ascii=True)}",
+    ]
+
+
+def render_timeline(scenario: Scenario) -> str:
+    """Render validated records as a static, terminal-safe fictional timeline."""
+    first = scenario.records[0].timestamp
+    lines = _timeline_header(scenario)
     for record in scenario.records:
-        elapsed = int((record.timestamp - first).total_seconds())
-        hours, remainder = divmod(elapsed, 3600)
-        minutes, seconds = divmod(remainder, 60)
-        timestamp = record.timestamp.isoformat(timespec="seconds").replace("+00:00", "Z")
-        lines.extend(
-            [
-                f"[FICTIONAL] +{hours:02}:{minutes:02}:{seconds:02} | "
-                f"{timestamp} | {record.record_id}",
-                f"  Observation: {json.dumps(record.observation, ensure_ascii=True)}",
-                f"  Analyst note: {json.dumps(record.analyst_note, ensure_ascii=True)}",
-            ]
-        )
+        lines.extend(_timeline_row(record, first))
     return "\n".join(lines)
+
+
+def step_timeline(scenario: Scenario, record_id: str | None = None) -> None:
+    """Wait for a person before displaying each saved fictional row."""
+    records = tuple(
+        record for record in scenario.records if record_id is None or record.record_id == record_id
+    )
+    print("\n".join(_timeline_header(scenario)))
+    print("Mode: Manual display only; no timing or actions are replayed.")
+    if record_id is not None:
+        print(f"Exact ID filter: {record_id} ({len(records)} of {len(scenario.records)} records)")
+    first = scenario.records[0].timestamp
+    for record in records:
+        while True:
+            try:
+                answer = input("[FICTIONAL] Enter=next, q=quit: ")
+            except EOFError:
+                print("\nStopped fictional step view (end of input).")
+                return
+            if answer == "":
+                print("\n".join(_timeline_row(record, first)))
+                break
+            if answer.strip().casefold() == "q":
+                print("Stopped fictional step view.")
+                return
+            print("Use Enter for next or q to quit.")
+    print("End of supplied fictional records.")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path, help="saved fictional scenario JSON file")
-    parser.add_argument("--timeline", action="store_true", help="show a static fictional timeline")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--timeline", action="store_true", help="show a static fictional timeline")
+    mode.add_argument("--step", action="store_true", help="manually display fictional rows")
+    parser.add_argument("--record-id", help="exact record ID to display with --step")
     args = parser.parse_args(argv)
+    if args.record_id is not None:
+        if not args.step:
+            parser.error("--record-id requires --step")
+        if not _RECORD_ID.fullmatch(args.record_id):
+            parser.error("invalid record ID filter")
     try:
         scenario = read_scenario(args.file)
     except ScenarioError as exc:
         parser.exit(2, f"scenario validation failed: {exc}\n")
+    if args.record_id is not None and not any(
+        record.record_id == args.record_id for record in scenario.records
+    ):
+        parser.error("record ID not found in saved fictional scenario")
     if args.timeline:
         print(render_timeline(scenario))
+    elif args.step:
+        step_timeline(scenario, args.record_id)
     else:
         print(f"Validated fictional scenario v{SCHEMA_VERSION}: {len(scenario.records)} records")
     return 0

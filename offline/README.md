@@ -22,6 +22,18 @@ are stated explicitly. Text is escaped for terminal display; the view does not i
 happened outside these invented records. The default invocation above still prints only a
 validation summary.
 
+To advance one saved row per keypress, use the display-only step view:
+
+```bash
+python3 offline/scenario_records.py offline/fictional-observations.json --step
+python3 offline/scenario_records.py offline/fictional-observations.json --step --record-id obs-002
+```
+
+Press Enter to display the next row or `q` to stop. End of input also stops cleanly. The exact
+ID filter changes only which row is displayed; timestamps and elapsed times still refer to the
+original sample. This view does not wait for recorded intervals, perform actions, or infer what
+happened between observations.
+
 The v1 JSON shape has a `schema_version`, `scenario_id`, and nonempty `records` array. Each record
 has a unique `obs-NNN` ID, a UTC `YYYY-MM-DDTHH:MM:SSZ` timestamp, an observation, and an analyst
 note. Records must be in timestamp/ID order. Unknown or missing fields, duplicate JSON keys or
