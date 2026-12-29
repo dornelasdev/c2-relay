@@ -104,11 +104,17 @@ server. It supports a single-file Markdown handoff and a two-file comparison in 
 See the [offline audit review guide](docs/offline-audit-review.md) for supported input and
 evidence limits.
 
-## Upgrading to v0.5.0
+## Offline fictional scenario viewer
+
+The standalone viewer validates and displays the bundled fictional records as a timeline or one
+row at a time. It runs from the checkout using only Python's standard library. See the
+[sample walkthrough](offline/README.md#static-sample-walkthrough) for all three modes.
+
+## Upgrading to v0.6.0
 
 Back up the existing database and keep its matching agent identity files before upgrading.
 Synchronize the environment with `uv sync --locked --dev`. There is no new migration from
-v0.4.0; a database already at `20261002_0010` is current.
+v0.5.0; a database already at `20261002_0010` is current.
 
 For an older database, apply migrations using the same database configuration as the server:
 
@@ -121,7 +127,7 @@ enrollment grants by default; a configured bootstrap token alone does not enable
 
 ## Platform support
 
-Version `0.5.0` supports Linux and macOS. Host-information actions use cross-platform Python
+Version `0.6.0` supports Linux and macOS. Host-information actions use cross-platform Python
 APIs, but local credential protection currently relies on POSIX `0600` file permissions.
 
 Windows is not considered securely supported yet. Equivalent Windows support requires native

@@ -7,6 +7,22 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
+### Added
+
+- Added a standalone, standard-library viewer for a bundled fictional JSON scenario. It validates
+  the schema, unique record IDs, UTC timestamps, and record order before displaying anything.
+- Added a chronological timeline and a manual step view. An optional exact-ID filter preserves
+  the original timestamp and elapsed time. The views distinguish supplied observations from
+  unobserved intervals and do not execute or replay any activity.
+- Added a [sample walkthrough](offline/README.md#static-sample-walkthrough) for all three modes.
+
+### Upgrade Notes
+
+- No dependency or database migration changes from v0.5.0. The viewer runs from the checkout
+  independently of the installed Relay package.
+
 ## [0.5.0] - 2026-12-18
 
 ### Added
@@ -204,7 +220,8 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Added reproducible `uv` dependency management, strict Ruff and mypy checks, pytest coverage
   enforcement, packaging, CI, architecture documentation, and a local runbook.
 
-[Unreleased]: https://github.com/dornelasdev/c2-relay/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/dornelasdev/c2-relay/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/dornelasdev/c2-relay/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/dornelasdev/c2-relay/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/dornelasdev/c2-relay/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/dornelasdev/c2-relay/compare/v0.2.1...v0.3.0
